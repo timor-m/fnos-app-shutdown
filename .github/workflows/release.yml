@@ -31,6 +31,12 @@ jobs:
         env:
           EXECUTOR_SIGNING_KEY: ${{ secrets.EXECUTOR_SIGNING_KEY }}
 
+      - name: Run regression tests
+        run: node --experimental-strip-types --test tests/*.test.mjs
+
+      - name: Verify wake scheduling
+        run: npm run test:wake && npm run test:wake:api
+
       - name: Prepare release notes
         shell: bash
         run: |

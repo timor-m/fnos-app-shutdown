@@ -12,9 +12,32 @@ import {
   Play,
   RefreshCw,
   Search,
+  Trash2,
   X
 } from "lucide-vue-next";
-import { apiGet, copyToClipboard } from "../api";
+import { apiGet, apiSend, copyToClipboard } from "../api";
+
+import { classifyLogRun, logResultLabels, type LogResult } from "../../../shared/log-filter";
+
+const resultFilter = ref<LogResult | "">("");
+
+const clearBusy = ref(false);
+const clearNotice = ref("");
+async function clearFilteredLogs() {
+  if (clearBusy.value || logLoading.value) return;
+  clearBusy.value = true; clearNotice.value = ""; logError.value = "";
+  const filter = { date: selectedDate.value, result: resultFilter.value, keyword: onlyMatches.value ? keyword.value.trim() : "" };
+  try {
+    const preview = await apiSend<{ count: number; snapshot: string }>("POST", "logs/clear", { action: "preview", filter });
+    if (!preview.count) { clearNotice.value = "当前筛选条件没有匹配日志"; return; }
+    const scope = `日期：${filter.date}\n运行结果：${filter.result ? logResultLabels[filter.result] : "全部结果"}\n关键词：${filter.keyword || "不限（输入关键词但未启用仅匹配行时，只作高亮）"}`;
+    if (!window.confirm(`确定清空筛选日志？\n\n${scope}\n\n将删除 ${preview.count} 行，包含尚未加载的匹配日志。未删除明细的分组标题会保留。此操作不可撤销。`)) return;
+    const result = await apiSend<{ deleted: number }>("POST", "logs/clear", { action: "clear", filter, snapshot: preview.snapshot });
+    await loadLatestLogs();
+    clearNotice.value = `已清空 ${result.deleted} 行匹配日志`;
+  } catch (error) { logError.value = error instanceof Error ? error.message : "日志清理失败"; }
+  finally { clearBusy.value = false; }
+}
 
 const POLL_INTERVAL_MS = 30_000;
 const LOG_PAGE_SIZE = 500;
@@ -118,7 +141,7 @@ const hasEarlierLogs = computed(() => loadedStart.value > 0);
 
 /** 加载更早的一页（展示倒序下更早的内容追加在底部，视口位置天然不变，无需恢复滚动） */
 async function loadEarlierLogs() {
-  if (monthMissing.value || !hasEarlierLogs.value || logLoading.value) return;
+  if (clearBusy.value || monthMissing.value || !hasEarlierLogs.value || logLoading.value) return;
   logLoading.value = true;
   logError.value = "";
   try {
@@ -168,7 +191,7 @@ async function refreshLogs(manual = false) {
 }
 
 function maybeAutoRefreshLogs() {
-  if (autoRefresh.value && !monthMissing.value && atLatestPage.value) {
+  if (!clearBusy.value && autoRefresh.value && !monthMissing.value && atLatestPage.value) {
     void refreshLogs(false);
   }
 }
@@ -276,7 +299,7 @@ const matchCount = computed(() => {
 
 const dateCount = computed(() => displayRows.value.length);
 
-// ---------- 按「次」分组（§3.4：每次触发的首条日志是契约标记行 `=== ... ===`，仅此格式可依赖） ----------
+// ---------- 按「次」分组，再按固定结果标记分类（§3.4） ----------
 // 结尾 === 前的空格按契约示例可缺省（`...）===`），故放宽为 `. *===`
 const MARKER_RE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] === .*===$/;
 
@@ -288,6 +311,7 @@ interface LogGroup {
   /** 首个标记行之前的旧格式/样例行归入的「较早记录」杂组 */
   legacy: boolean;
   rows: LogRow[];
+  result: LogResult;
 }
 
 /**
@@ -301,18 +325,21 @@ const groups = computed<LogGroup[]>(() => {
   for (const row of displayRows.value) {
     const m = MARKER_RE.exec(row.raw);
     if (m) {
-      cur = { key: `m${row.num}`, time: m[1], legacy: false, rows: [row] };
+      cur = { key: `m${row.num}`, time: m[1], legacy: false, rows: [row], result: "unknown" };
       out.push(cur);
       continue;
     }
-    if (only && !row.hit) continue;
     if (!cur) {
-      cur = { key: `legacy-${row.num}`, time: "", legacy: true, rows: [] };
+      cur = { key: `legacy-${row.num}`, time: "", legacy: true, rows: [], result: "unknown" };
       out.push(cur);
     }
     cur.rows.push(row);
   }
-  return out;
+  return out.map(group => {
+    group.result = classifyLogRun(group.rows.map(row => row.raw));
+    if (only) group.rows = group.rows.filter(row => MARKER_RE.test(row.raw) || row.hit);
+    return group;
+  }).filter(group => group.rows.length > 0 && (!resultFilter.value || group.result === resultFilter.value));
 });
 
 /** 展示层倒序：最新的「次」在最上；组内行保持时间正序（触发行在前、结果行在后） */
@@ -372,6 +399,11 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <div class="log-toolbar">
+        <button class="icon-btn" type="button" :disabled="clearBusy || logLoading || !selectedDate" :aria-busy="clearBusy" :title="clearBusy ? '正在清理…' : '清空筛选日志'" aria-label="清空筛选日志" @click="clearFilteredLogs"><Trash2 :size="15" /></button>
+        <select v-model="resultFilter" class="input" style="width: auto" aria-label="运行结果筛选" title="仅筛选已加载的日志">
+          <option value="">全部结果</option>
+          <option v-for="(label, value) in logResultLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
         <input
           v-model="selectedDate"
           class="input log-date"
@@ -461,6 +493,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <div v-if="clearNotice" class="feedback" role="status">{{ clearNotice }}</div>
       <div v-if="logError" class="feedback error">{{ logError }}</div>
 
       <div v-else ref="logViewEl" class="log-view">
@@ -468,7 +501,7 @@ onBeforeUnmount(() => {
           <div v-for="g in displayGroups" :key="g.key" class="log-group">
             <div class="log-group-head">
               <span class="log-group-time">{{ g.legacy ? "较早记录" : g.time }}</span>
-              <span class="log-group-meta">{{ g.rows.length }} 行</span>
+              <span class="log-group-meta">{{ logResultLabels[g.result] }} · {{ g.rows.length }} 行</span>
             </div>
             <div
               v-for="row in g.rows"
@@ -487,12 +520,14 @@ onBeforeUnmount(() => {
         </template>
         <div v-else class="log-empty">
           <template v-if="logLoading">加载中...</template>
+          <template v-else-if="resultFilter">已加载的日志中没有此类结果，可继续加载更早日志</template>
           <template v-else-if="keyword">已加载的行中没有匹配「{{ keyword }}」的内容</template>
           <template v-else>{{ selectedDate }} 暂无日志</template>
         </div>
       </div>
 
       <div class="log-footer">
+        <button v-if="hasEarlierLogs" class="btn small" type="button" :disabled="logLoading" @click="loadEarlierLogs">加载更早日志</button>
         <span class="text-muted">
           当日 {{ dateCount }} 行 · 当月已加载 {{ logLines.length }} / 共 {{ logTotal }} 行
           <template v-if="keyword"> · 匹配 {{ matchCount }} 行</template>

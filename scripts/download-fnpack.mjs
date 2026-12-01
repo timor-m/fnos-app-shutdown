@@ -33,14 +33,15 @@ mkdirSync(toolsDir, { recursive: true });
 const filename = process.platform === "win32" ? "fnpack.exe" : "fnpack";
 const outputPath = join(toolsDir, filename);
 const versionPath = join(toolsDir, "fnpack.version");
+const cacheKey = `${version} ${target}`;
 
 if (
   existsSync(outputPath)
   && existsSync(versionPath)
-  && readFileSync(versionPath, "utf8").trim() === version
+  && readFileSync(versionPath, "utf8").trim() === cacheKey
   && !force
 ) {
-  console.log(`fnpack ${version} already exists: ${outputPath}`);
+  console.log(`fnpack ${version} (${target}) already exists: ${outputPath}`);
   process.exit(0);
 }
 
@@ -54,7 +55,7 @@ if (!response.ok || !response.body) {
 
 const buffer = Buffer.from(await response.arrayBuffer());
 writeFileSync(outputPath, buffer);
-writeFileSync(versionPath, `${version}\n`, "utf8");
+writeFileSync(versionPath, `${cacheKey}\n`, "utf8");
 
 if (process.platform !== "win32") {
   chmodSync(outputPath, 0o755);

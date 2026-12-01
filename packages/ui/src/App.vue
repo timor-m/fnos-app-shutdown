@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, type Component } from "vue";
-import { AlarmClock, Gauge, Info, Moon, Package, Rocket, ScrollText, Settings, Sun } from "lucide-vue-next";
+import { AlarmClock, Gauge, MessageCircle, Info, Moon, Package, Rocket, ScrollText, Settings, Sun } from "lucide-vue-next";
 import appIcon from "./assets/app-icon.png";
 import StatusPage from "./components/StatusPage.vue";
 import SettingsPage from "./components/SettingsPage.vue";
@@ -9,7 +9,9 @@ import DeployPage from "./components/DeployPage.vue";
 import WakePage from "./components/WakePage.vue";
 import AboutPage from "./components/AboutPage.vue";
 
-type TabKey = "wake" | "status" | "settings" | "logs" | "deploy" | "about";
+import FeedbackPage from "./components/FeedbackPage.vue";
+
+type TabKey = "feedback" | "wake" | "status" | "settings" | "logs" | "deploy" | "about";
 
 const tabs: { key: TabKey; label: string; icon: Component }[] = [
   { key: "status", label: "状态", icon: Gauge },
@@ -17,6 +19,7 @@ const tabs: { key: TabKey; label: string; icon: Component }[] = [
   { key: "wake", label: "开机", icon: AlarmClock },
   { key: "logs", label: "日志", icon: ScrollText },
   { key: "deploy", label: "部署", icon: Package },
+  { key: "feedback", label: "反馈", icon: MessageCircle },
   { key: "about", label: "关于", icon: Info }
 ];
 
@@ -129,7 +132,8 @@ onBeforeUnmount(() => {
     <SettingsPage v-else-if="activeTab === 'settings'" />
     <LogsPage v-else-if="activeTab === 'logs'" />
     <DeployPage v-else-if="activeTab === 'deploy'" />
-    <AboutPage v-else-if="activeTab === 'about'" />
+    <KeepAlive><FeedbackPage v-if="activeTab === 'feedback'" /></KeepAlive>
+    <AboutPage v-if="activeTab === 'about'" />
   </main>
 
   <!-- 右下角：回顶小火箭 -->

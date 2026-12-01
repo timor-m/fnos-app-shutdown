@@ -154,7 +154,8 @@ const lastActionText = computed(() => {
     window_end: "监控中离开工作阶段，正常结束",
     max_rounds_reached: "达到最大检查轮次，未关机",
     wake_failed: "开机闹钟准备失败，本次自动关机已暂停",
-    poweroff: "全部检查通过，已发起关机"
+    poweroff: "全部检查通过，已发起关机",
+    poweroff_failed: "关机命令执行失败，请查看运行日志"
   };
   return { text: map[action] || `未知状态：${action}`, time: status.value?.executor.status?.last_trigger };
 });

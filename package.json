@@ -1,6 +1,6 @@
 {
   "name": "fnos-app-shutdown",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "fnOS smart shutdown app: idle checks inside a nightly window trigger poweroff",
   "type": "module",
   "workspaces": [
@@ -9,6 +9,7 @@
     "packages/assets"
   ],
   "scripts": {
+    "test:feedback": "npm run build && node --experimental-strip-types --test tests/*.test.mjs",
     "dev": "concurrently \"npm:dev:web\" \"npm:dev:server\"",
     "dev:web": "vite --config packages/ui/vite.config.ts",
     "dev:server": "node scripts/dev.mjs",

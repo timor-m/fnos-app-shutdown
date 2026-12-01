@@ -15,13 +15,15 @@
 
 set -u
 
-SCRIPT_VERSION="1.1.0"
+SCRIPT_VERSION="1.2.0"
 
 DATA_DIR="${FNOS_SHUTDOWN_DATA_DIR:-}"
 EXEC_DIR=""
 CONFIG_FILE=""
 SKIP_FILE=""
 STATUS_FILE=""
+LOG_SESSION_ID=""
+LOG_SESSION_STARTED=0
 LOCK_FILE="${FNOS_SHUTDOWN_LOCK_FILE:-/run/fnos-shutdown.lock}"
 PRIVILEGED_DATA_DIR_FILE="/etc/fnos-shutdown-data-dir"
 INSTALLED_EXECUTOR="/usr/local/sbin/fnos-shutdown-executor.sh"
@@ -91,18 +93,27 @@ now_iso() {
 
 log_raw() {
     # 日志：§3.4 [YYYY-MM-DD HH:MM:SS] <消息>，按月滚动，append
-    local line
+    local line log_file marker
     line="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
     if [ "$DRY_RUN" = "1" ] || [ -z "$EXEC_DIR" ]; then
         printf '%s\n' "$line" >&2
     else
-        printf '%s\n' "$line" >> "$EXEC_DIR/$(date '+%Y-%m').log" 2>/dev/null \
+        log_file="$EXEC_DIR/$(date '+%Y-%m').log"
+        if [ -n "$LOG_SESSION_ID" ] && [ "$LOG_SESSION_STARTED" = 0 ]; then
+            marker="=== 触发执行（v${SCRIPT_VERSION}，run=${LOG_SESSION_ID}）==="
+            # 字段解析可在子 shell 中告警，检查文件避免同次触发重复分组。
+            if ! grep -Fq -- "$marker" "$log_file" 2>/dev/null; then
+                printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$marker" >> "$log_file"
+            fi
+            LOG_SESSION_STARTED=1
+        fi
+        printf '%s\n' "$line" >> "$log_file" 2>/dev/null \
             || printf '%s\n' "$line" >&2
     fi
 }
 
 log_info() { log_raw "$*"; }
-log_warn() { log_raw "警告: $*"; }
+log_warn() { log_raw "[event=warning] 警告: $*"; }
 
 init_data_paths() {
     local resolved
@@ -567,7 +578,7 @@ prev_action() { # 入口首次写状态时保留上次结局；无法辨认则�
     flat=${flat//$'\n'/ }
     a=$(json_raw "$flat" last_action)
     case "$a" in
-        disabled|skipped|out_of_window|monitoring|window_end|max_rounds_reached|poweroff)
+        disabled|skipped|out_of_window|monitoring|window_end|max_rounds_reached|poweroff|poweroff_failed|wake_failed)
             printf '%s' "$a" ;;
     esac
 }
@@ -1059,6 +1070,7 @@ usage() {
   （无参数）  主流程：root 由 cron 触发，持锁后按 config.json 窗口与检查项决定关机
   --version   输出 SCRIPT_VERSION 并退出（零副作用，任意用户）
   --dry-run   逐项打印十五项检查结果与实测值（不取锁、不写文件、绝不关机）
+  --clear-logs  按标准输入的月份、快照和行号清理日志（仅 root）
   --privileged-dry-run  从 root 所有的固定配置读取数据目录后执行 dry-run（仅供精确 sudoers 规则）
   --verify    执行无副作用检查并立即写入部署心跳（绝不关机）
   --install <数据目录>  安装执行器、cron、数据目录锚点和受限 sudoers 规则（仅 root）
@@ -1098,6 +1110,33 @@ register_deployment() {
     write_status "${preserved:-out_of_window}" false || return 1
 }
 
+privileged_sudoers_rule() {
+    printf '%s\n' "$APP_USER ALL=(root) NOPASSWD: $INSTALLED_EXECUTOR --privileged-dry-run, $INSTALLED_EXECUTOR --clear-logs"
+}
+
+# Executed only by the already-installed root script, after its signed self-update.
+# Upgrade only our exact old rule; preserve custom or incomplete deployments.
+migrate_privileged_permissions() (
+    [ "$(id -u)" = 0 ] && [ "$0" -ef "$INSTALLED_EXECUTOR" ] || exit 0
+    local old current expected temp
+    old="$APP_USER ALL=(root) NOPASSWD: $INSTALLED_EXECUTOR --privileged-dry-run"
+    expected=$(privileged_sudoers_rule)
+    current=$(cat "$SUDOERS_FILE" 2>/dev/null) || exit 0
+    [ "$current" = "$expected" ] && exit 0
+    [ "$current" = "$old" ] || exit 0
+    [ ! -L "$SUDOERS_FILE" ] && [ ! -L "$PRIVILEGED_DATA_DIR_FILE" ] || exit 1
+    [ "$(stat -c '%u:%g:%a' "$INSTALLED_EXECUTOR")" = '0:0:700' ] || exit 1
+    [ "$(stat -c '%u:%g:%a' "$PRIVILEGED_DATA_DIR_FILE")" = '0:0:600' ] || exit 1
+    [ "$(stat -c '%u:%g:%a' "$SUDOERS_FILE")" = '0:0:440' ] || exit 1
+    temp=$(mktemp "${SUDOERS_FILE}.XXXXXX") || exit 1
+    trap 'rm -f -- "$temp"' EXIT
+    privileged_sudoers_rule > "$temp" || exit 1
+    chown 0:0 "$temp" && chmod 440 "$temp" || exit 1
+    /usr/sbin/visudo -cf "$temp" >/dev/null || exit 1
+    sync -f "$temp" 2>/dev/null || sync "$temp" 2>/dev/null || sync
+    mv -f -- "$temp" "$SUDOERS_FILE"
+)
+
 install_executor() {
     local data_dir=$1 tmp_dir ping_bin rc=0
     require_root "--install" || return 1
@@ -1121,7 +1160,7 @@ install_executor() {
     }
     tmp_dir=$(mktemp -d) || return 1
     printf '%s\n' "$data_dir" > "$tmp_dir/data-dir"
-    printf '%s\n' "$APP_USER ALL=(root) NOPASSWD: $INSTALLED_EXECUTOR --privileged-dry-run" > "$tmp_dir/sudoers"
+    privileged_sudoers_rule > "$tmp_dir/sudoers"
     printf '*/10 * * * * root FNOS_SHUTDOWN_DATA_DIR=%q %q\n' "$data_dir" "$INSTALLED_EXECUTOR" > "$tmp_dir/cron"
 
     if ! /usr/sbin/visudo -cf "$tmp_dir/sudoers"; then
@@ -1165,7 +1204,7 @@ verify_installation() {
     data_dir=""
     IFS= read -r data_dir < "$PRIVILEGED_DATA_DIR_FILE" || [ -n "$data_dir" ]
     validate_install_data_dir "$data_dir" || return 1
-    expected_rule="$APP_USER ALL=(root) NOPASSWD: $INSTALLED_EXECUTOR --privileged-dry-run"
+    expected_rule=$(privileged_sudoers_rule)
     meta=$(stat -c '%u:%g:%a' "$SUDOERS_FILE" 2>/dev/null) || meta=""
     [ "$meta" = "0:0:440" ] || {
         printf '%s 必须为 root:root 440\n' "$SUDOERS_FILE" >&2; return 1;
@@ -1209,10 +1248,10 @@ uninstall_executor() {
     printf '执行器、cron、数据目录锚点和受限 sudoers 规则已移除；ping capability 保留\n'
 }
 
-privileged_dry_run() {
+load_privileged_data_dir() {
     local meta
     if [ "$(id -u)" != "0" ]; then
-        printf '%s 必须以 root 运行\n' "--privileged-dry-run" >&2
+        printf '特权入口必须以 root 运行\n' >&2
         exit 1
     fi
     if [ ! -f "$PRIVILEGED_DATA_DIR_FILE" ]; then
@@ -1226,8 +1265,36 @@ privileged_dry_run() {
     fi
     DATA_DIR=""
     IFS= read -r DATA_DIR < "$PRIVILEGED_DATA_DIR_FILE" || [ -n "$DATA_DIR" ]
-    dry_run
 }
+
+privileged_dry_run() { load_privileged_data_dir && dry_run; }
+
+# Only delete line numbers from a hash-verified monthly log. No caller-supplied paths or commands.
+privileged_clear_logs() (
+    load_privileged_data_dir || exit 1
+    init_data_paths || exit 1
+    exec 9>/run/fnos-shutdown.lock || exit 2
+    flock -n 9 || { printf '执行器正在运行，请稍后重试\n' >&2; exit 2; }
+    [ ! -L "$EXEC_DIR" ] && cd -- "$EXEC_DIR" || exit 1
+    [ "$(stat -c '%u:%g:%a' .)" = '0:0:755' ] || { printf '日志目录权限异常，未清理\n' >&2; exit 1; }
+    umask 077
+    local temp month snapshot actual file
+    temp=$(mktemp -d .clear-logs.XXXXXX) || exit 1
+    trap 'rm -rf -- "$temp"' EXIT
+    head -c 4194305 > "$temp/request"
+    [ "$(wc -c < "$temp/request")" -le 4194304 ] || exit 3
+    { IFS= read -r month; IFS= read -r snapshot; cat > "$temp/indices"; } < "$temp/request"
+    [[ "$month" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]] && [[ "$snapshot" =~ ^[a-f0-9]{64}$ ]] || exit 3
+    awk '($0 !~ /^[1-9][0-9]*$/ || length($0)>10 || $0<=prev) {bad=1} {prev=$0} END {exit bad || NR==0}' "$temp/indices" || exit 3
+    file="$month.log"
+    [ -f "$file" ] && [ ! -L "$file" ] || exit 3
+    actual=$(openssl dgst -sha256 "$file" | awk '{print $NF}')
+    [ "$actual" = "$snapshot" ] || { printf '日志已变化，请重新预览并确认\n' >&2; exit 4; }
+    awk 'NR==FNR {skip[$1]=1; next} !(FNR in skip)' "$temp/indices" "$file" > "$temp/kept" || exit 1
+    chmod 644 "$temp/kept" || exit 1
+    sync -f "$temp/kept" 2>/dev/null || sync "$temp/kept" 2>/dev/null || sync
+    mv -- "$temp/kept" "$file"
+)
 
 # ---------- §3.6 签名自更新 ----------
 # 包内脚本版本与自身不同 → 验签 → 通过则原子替换 $0 并 exec 新版；任何失败都记日志后继续旧版。
@@ -1322,29 +1389,22 @@ main() {
     # traversable by the app user so the app can read status.json/logs even when
     # cron inherits a restrictive umask or the directory came from an older run.
     chmod 755 "$EXEC_DIR" 2>/dev/null || true
-    # §3.4 会话分隔标记：每次触发的首条日志，消息体以 "=== " 开头、" ===" 结尾（应用可按此分组）
-    log_info "=== 触发执行（v$SCRIPT_VERSION）==="
+    # 懒写分隔行：正常快速退出无日志，异常、清理和监控仍按次分组。
+    LOG_SESSION_ID="$(now_iso)-$$"
 
+    migrate_privileged_permissions || log_warn "受限清理权限自动升级失败，可在部署页手动修复"
     prune_logs
 
     read_config
-    # 入口首次写状态：更新 last_trigger；last_action 暂保留上次结局（枚举无 triggered 值）
-    local preserved
-    preserved=$(prev_action)
-    write_status "${preserved:-out_of_window}" false
-
     if [ "$CFG_ENABLED" != "true" ]; then
-        log_info "enabled=false，退出"
         write_status disabled false
         exit 0
     fi
     if skip_active; then
-        log_info "skip.json 生效，退出"
         write_status skipped false
         exit 0
     fi
     if ! in_window; then
-        log_info "不在工作时段内（工作时段 $CFG_WIN_START_STR-$CFG_WIN_END_STR），退出"
         write_status out_of_window false
         exit 0
     fi
@@ -1357,39 +1417,43 @@ main() {
         round=$(( round + 1 ))
         read_config   # 每轮重读（§3.1 读取时机）
         if [ "$CFG_ENABLED" != "true" ]; then
-            log_info "第 $round 轮：enabled=false，退出"
+            log_info "[result=disabled] 第 $round 轮：enabled=false，退出"
             write_status disabled false
             exit 0
         fi
         if skip_active; then
-            log_info "第 $round 轮：skip.json 生效，退出"
+            log_info "[result=skipped] 第 $round 轮：skip.json 生效，退出"
             write_status skipped false
             exit 0
         fi
         if ! in_window; then
-            log_info "第 $round 轮：离开工作时段，正常结束"
+            log_info "[result=window_end] 第 $round 轮：离开工作时段，正常结束"
             write_status window_end false
             exit 0
         fi
         write_status monitoring true   # 每轮刷新 last_trigger（§3.3）
         if run_all_checks; then
-            log_info "第 $round 轮：全部启用检查通过，执行关机"
             # Wake preparation is independent of the long-running smart-shutdown lock.
             # Old installations without wake configuration keep their previous behavior.
             if [ -e "$DATA_DIR/wake.json" ] || [ -f /etc/cron.d/fnos-shutdown-wake ]; then
                 if ! wake_runtime prepare; then
-                    log_warn "开机闹钟准备失败，本次自动关机已阻止；请检查开机计划页"
+                    log_info "[result=error] 开机闹钟准备失败，本次自动关机已阻止；请检查开机计划页"
                     write_status wake_failed false
                     exit 1
                 fi
             fi
+            log_info "[result=poweroff] 第 $round 轮：全部启用检查通过，执行关机"
             write_status poweroff false   # 先落状态再动作（§4.3）
+            shopt -s execfail
             exec /sbin/poweroff
+            log_info "[result=error] 关机命令执行失败"
+            write_status poweroff_failed false
+            exit 1
         fi
         sleep "$CFG_INTERVAL"
     done
 
-    log_info "达到 max_checks=$CFG_MAX_CHECKS 未关机，退出"
+    log_info "[result=max_rounds_reached] 达到 max_checks=$CFG_MAX_CHECKS 未关机，退出"
     write_status max_rounds_reached false
     exit 0
 }
@@ -1794,6 +1858,9 @@ case "${1:-}" in
     --dry-run)
         [ "$#" -eq 1 ] || { usage; exit 3; }
         dry_run ;;
+    --clear-logs)
+        [ "$#" -eq 1 ] || { usage; exit 3; }
+        privileged_clear_logs ;;
     --privileged-dry-run)
         [ "$#" -eq 1 ] || { usage; exit 3; }
         privileged_dry_run ;;

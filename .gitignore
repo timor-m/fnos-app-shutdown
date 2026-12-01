@@ -24,3 +24,5 @@ keys/
 # Python runtime tests
 __pycache__/
 *.pyc
+# Local verification scratch files
+work/
