@@ -21,9 +21,11 @@
     "validate:package": "node scripts/validate-package.mjs",
     "sign:executor": "node scripts/sign-executor.mjs",
     "pack:app": "npm run build && npm run sign:executor && npm run prepare:package && bash scripts/pack-app.sh && npm run validate:package",
-    "pack:fpk": "npm run pack:app && bash scripts/pack-fpk.sh",
+    "pack:fpk": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh",
     "test:wake": "python3 -m unittest discover -s tests -p \"test_wake*.py\" -v && node scripts/embed-wake.mjs --check",
-    "test:wake:api": "node tests/wake-api.mjs"
+    "test:wake:api": "node tests/wake-api.mjs",
+    "pack:fpk:dev": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh --nosign",
+    "test:packaging": "node --test tests/packaging.test.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-vue": "^6.0.7",

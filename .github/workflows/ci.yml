@@ -14,20 +14,20 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run download:fnpack
-      - run: npm run pack:fpk
+      - run: npm run test:packaging
+      - run: npm run pack:fpk:dev
         env:
           EXECUTOR_SIGNING_KEY: ${{ secrets.EXECUTOR_SIGNING_KEY }}
       - name: Run regression tests
         run: node --experimental-strip-types --test tests/*.test.mjs
       - name: Verify wake scheduling
         run: npm run test:wake && npm run test:wake:api
-      - name: Upload app.tgz artifact
+      - name: Upload unsigned test package
         uses: actions/upload-artifact@v4
         with:
           name: fnos-app-shutdown-artifacts
           path: |
-            dist/app.tgz
-            dist/*.fpk
+            dist/*-dev.fpk
+            dist/*-dev.fpk.sha256
             .fnos-build/package/manifest
           if-no-files-found: error

@@ -85,7 +85,7 @@ http://127.0.0.1:3333/app/fnos-app-shutdown/
 npm run build
 npm run pack:app
 npm run download:fnpack
-npm run pack:fpk
+npm run pack:fpk:dev
 ```
 
 `pack:app` 会执行构建、生成 fnOS 包目录、创建 `app.tgz`，并校验：
@@ -157,3 +157,5 @@ dist/                     发布产物
 检测分为接口可读与执行器实际写入校验，不能据此保证固件支持关机后唤醒。请开启 BIOS/UEFI RTC 唤醒，设置至少 5 分钟后的计划，等待写入校验成功后自行正常关机验证。断电及强制关机不保证执行同步钩子。应用不会主动关机测试。智能关机发起前同步失败、或距离开机不足 2 分钟时会暂停本次关机；手动关机不受此保护。
 
 开发验证：`npm run test:wake`，`npm run build && npm run test:wake:api`。Python 源码在 `scripts/wake-runtime.py`，由 `scripts/embed-wake.mjs` 嵌入现有签名执行器，新增逻辑一起验签。发布仍需原执行器签名私钥：`npm run pack:app`；不能使用旧 `.sig` 发布修改过的执行器。
+
+本地免签与 GitHub Actions 正式签名的命令、产物命名及 Secrets 配置见 [FPK 签名说明](docs/FPK_SIGNING.md)。

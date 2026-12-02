@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- 升级 fnpack 至 1.3.3，区分本地免签测试包与 GitHub Actions 正式签名包，发布附件提供 SHA-256 校验。
+
 ## 1.2.0
 
 ### 新增功能

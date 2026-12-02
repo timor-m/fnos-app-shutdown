@@ -23,13 +23,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Download fnpack
-        run: npm run download:fnpack
-
-      - name: Pack fpk
-        run: npm run pack:fpk
+      - name: Build and sign FPK
         env:
+          FNPACK_PRIVATE_KEY: ${{ secrets.FNPACK_PRIVATE_KEY }}
+          FNPACK_CERTIFICATE: ${{ secrets.FNPACK_CERTIFICATE }}
           EXECUTOR_SIGNING_KEY: ${{ secrets.EXECUTOR_SIGNING_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "${FNPACK_PRIVATE_KEY}" || -z "${FNPACK_CERTIFICATE}" ]]; then
+            echo "Configure FNPACK_PRIVATE_KEY and FNPACK_CERTIFICATE before releasing."
+            exit 1
+          fi
+          build_umask="$(umask)"
+          umask 077
+          signing_dir="$(mktemp -d "${RUNNER_TEMP}/fnpack-signing.XXXXXX")"
+          trap 'rm -rf "${signing_dir}"' EXIT
+          printf '%s\n' "${FNPACK_PRIVATE_KEY}" > "${signing_dir}/developer.key"
+          printf '%s\n' "${FNPACK_CERTIFICATE}" > "${signing_dir}/developer.crt"
+          umask "${build_umask}"
+          openssl pkey -in "${signing_dir}/developer.key" -check -noout >/dev/null
+          openssl x509 -in "${signing_dir}/developer.crt" -checkend 0 -noout
+          openssl pkey -in "${signing_dir}/developer.key" -pubout > "${signing_dir}/key.pub"
+          openssl x509 -in "${signing_dir}/developer.crt" -pubkey -noout > "${signing_dir}/cert.pub"
+          if ! cmp -s "${signing_dir}/key.pub" "${signing_dir}/cert.pub"; then
+            echo "The signing certificate does not match the private key." >&2
+            exit 1
+          fi
+          npm run test:packaging
+          FNPACK_KEY_PATH="${signing_dir}/developer.key" \
+          FNPACK_CERT_PATH="${signing_dir}/developer.crt" \
+            npm run pack:fpk
 
       - name: Run regression tests
         run: node --experimental-strip-types --test tests/*.test.mjs
@@ -37,7 +60,17 @@ jobs:
       - name: Verify wake scheduling
         run: npm run test:wake && npm run test:wake:api
 
+      - name: Upload signed verification package
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnos-app-shutdown-signed
+          path: |
+            dist/*.fpk
+            dist/*.fpk.sha256
+          if-no-files-found: error
+
       - name: Prepare release notes
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
@@ -63,16 +96,17 @@ jobs:
             echo
             echo "## Release Artifacts"
             echo
-            echo "- \`dist/app.tgz\`: fnOS app payload archive"
             echo "- \`dist/*.fpk\`: installable fnOS package"
+            echo "- \`dist/*.fpk.sha256\`: SHA-256 checksum"
           } >> RELEASE_NOTES.md
 
       - name: Create GitHub release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: false
           name: 智能关机 ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: |
-            dist/app.tgz
             dist/*.fpk
+            dist/*.fpk.sha256
