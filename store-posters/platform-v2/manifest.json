@@ -1,0 +1,328 @@
+{
+  "app": "智能关机",
+  "packageName": "fnos-app-shutdown",
+  "version": "1.2.1",
+  "appId": "app_28ed348584cb2f84",
+  "date": "2026-12-02",
+  "renderer": "AppKit / render.swift",
+  "brandFont": "STSongti-SC-Bold",
+  "headlineFont": "STSongti-SC-Bold",
+  "bodyFont": "PingFangSC-Regular",
+  "assets": [
+    {
+      "format": "pc",
+      "number": "01",
+      "file": "pc/01-status.png",
+      "page": "运行状态",
+      "headline": [
+        "设备作息",
+        "心中有数"
+      ],
+      "support": "开关、工作时段与近期动作，集中查看",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "bytes": 537614,
+      "sha256": "b71cd85a6f5b1b5660bbfc55dcd89e4d666e2bfcebfbf8d042097328ba9f85c1",
+      "screenshotSource": "../../snapshot/pc/01-status.jpg",
+      "screenshotSha256": "b31480245a514b460df159a4525b554bff7719a5c05140496bc51c8500c7b5b7",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "开关、工作时段与近期动作\n集中查看"
+    },
+    {
+      "format": "pc",
+      "number": "02",
+      "file": "pc/02-settings.png",
+      "page": "关机策略",
+      "headline": [
+        "关机时机",
+        "由你设定"
+      ],
+      "support": "工作时段与空闲阈值，按需配置",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "bytes": 795534,
+      "sha256": "e0c98a843683fadec98a116d7fbbbc480a1fd6df594daf5c9b9624bd3590473f",
+      "screenshotSource": "../../snapshot/pc/02-settings.jpg",
+      "screenshotSha256": "96b917150b2339944b2a7a6a9083721dcd690b9feefc766d1eb05a6d8aa49da8",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作时段与空闲阈值\n按需配置"
+    },
+    {
+      "format": "pc",
+      "number": "03",
+      "file": "pc/03-wake.png",
+      "page": "开机计划",
+      "headline": [
+        "按时开机",
+        "有序安排"
+      ],
+      "support": "工作日与周末，分别安排唤醒计划",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "bytes": 700204,
+      "sha256": "23a16f55f0d29c8c4d8ddcfab8f8ce20b20a1b5f63ad953e984c43ddde97868a",
+      "screenshotSource": "../../snapshot/pc/03-wake.jpg",
+      "screenshotSha256": "48d1ea66bd7eeb24be2edc68d065aed17d215c74a25bde6f351741fc00123b00",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作日与周末\n分别安排唤醒计划"
+    },
+    {
+      "format": "pc",
+      "number": "04",
+      "file": "pc/04-logs.png",
+      "page": "运行日志",
+      "headline": [
+        "每次运行",
+        "有迹可查"
+      ],
+      "support": "按日期与结果筛选，回看检测过程",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "bytes": 713673,
+      "sha256": "b8ae661fad2b48b9b5d24ad6b3a38c621235307d7e7c78276b42c24592cc1c42",
+      "screenshotSource": "../../snapshot/pc/04-logs.jpg",
+      "screenshotSha256": "4c7ed9449d961470d925607590583e8c86d0565e681c3c05c1a3d0407d11d78e",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "按日期与结果筛选\n回看检测过程"
+    },
+    {
+      "format": "pc",
+      "number": "05",
+      "file": "pc/05-checks.png",
+      "page": "逐项检测",
+      "headline": [
+        "空闲条件",
+        "逐项核对"
+      ],
+      "support": "CPU、网络与会话状态，逐项查看",
+      "pixels": [
+        1920,
+        1080
+      ],
+      "bytes": 770089,
+      "sha256": "32c3687c4eb9c8b0117032ad52bdc69e88789ad403a7d5901e8c26d7eefc30aa",
+      "screenshotSource": "../../snapshot/pc/05-checks.jpg",
+      "screenshotSha256": "71d770e42447f8e67aee754b2908f1ad4f074164acd8b572fc95fd950862b946",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "CPU、网络与会话状态\n逐项查看"
+    },
+    {
+      "format": "mobile",
+      "number": "01",
+      "file": "mobile/01-status.png",
+      "page": "运行状态",
+      "headline": [
+        "设备作息",
+        "心中有数"
+      ],
+      "support": "开关、工作时段与近期动作，集中查看",
+      "pixels": [
+        750,
+        1624
+      ],
+      "bytes": 517365,
+      "sha256": "06b9e7a9c854293629156a01f0a124ac180484fac0c0021f4e969758b64cd615",
+      "screenshotSource": "../../snapshot/mobile/01-status.jpg",
+      "screenshotSha256": "43dfb3876bb9be5b8a7392fe60302d26a41caf74511e15f39c6f2e379661943e",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "开关、工作时段与近期动作，集中查看"
+    },
+    {
+      "format": "mobile",
+      "number": "02",
+      "file": "mobile/02-settings.png",
+      "page": "关机策略",
+      "headline": [
+        "关机时机",
+        "由你设定"
+      ],
+      "support": "工作时段与空闲阈值，按需配置",
+      "pixels": [
+        750,
+        1624
+      ],
+      "bytes": 635085,
+      "sha256": "27c2cd74704776d7185338cfd7ab41380215e8575b2f9bbe895e77ce3b33be21",
+      "screenshotSource": "../../snapshot/mobile/02-settings.jpg",
+      "screenshotSha256": "7fbbec915af2804ef8691aee6fcc3dbf7c2a33e9aecdfd6dc3072c6f63fed607",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作时段与空闲阈值，按需配置"
+    },
+    {
+      "format": "mobile",
+      "number": "03",
+      "file": "mobile/03-wake.png",
+      "page": "开机计划",
+      "headline": [
+        "按时开机",
+        "有序安排"
+      ],
+      "support": "工作日与周末，分别安排唤醒计划",
+      "pixels": [
+        750,
+        1624
+      ],
+      "bytes": 680721,
+      "sha256": "035c9ad67210b8fb7595de3fb55fa7950788bd01833559463b7003c33235f568",
+      "screenshotSource": "../../snapshot/mobile/03-wake.jpg",
+      "screenshotSha256": "6b4b9d8873694e602e60eb8a6a007b019812ab6db5fb4ae6d01305dd8ffb7ede",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作日与周末，分别安排唤醒计划"
+    },
+    {
+      "format": "mobile",
+      "number": "04",
+      "file": "mobile/04-logs.png",
+      "page": "运行日志",
+      "headline": [
+        "每次运行",
+        "有迹可查"
+      ],
+      "support": "按日期与结果筛选，回看检测过程",
+      "pixels": [
+        750,
+        1624
+      ],
+      "bytes": 749426,
+      "sha256": "6a3239b1b07858a111f5420327b5918a169c53b90da7930a01b6ef4a1fd07883",
+      "screenshotSource": "../../snapshot/mobile/04-logs.jpg",
+      "screenshotSha256": "926893f9dddc03f4787ec3c7b36cf65c043ea8723a3a37cc87ba021df8bcc431",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "按日期与结果筛选，回看检测过程"
+    },
+    {
+      "format": "mobile",
+      "number": "05",
+      "file": "mobile/05-checks.png",
+      "page": "逐项检测",
+      "headline": [
+        "空闲条件",
+        "逐项核对"
+      ],
+      "support": "CPU、网络与会话状态，逐项查看",
+      "pixels": [
+        750,
+        1624
+      ],
+      "bytes": 714979,
+      "sha256": "6c22aff7f117dfbe60117879f1c4573e0554d57efa90af370b4e339499e917f6",
+      "screenshotSource": "../../snapshot/mobile/05-checks.jpg",
+      "screenshotSha256": "155ac3f990d005c718499d50d7056f9e41726cf414aa5b175971b9ebf4d1d414",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "CPU、网络与会话状态，逐项查看"
+    },
+    {
+      "format": "tablet",
+      "number": "01",
+      "file": "tablet/01-status.png",
+      "page": "运行状态",
+      "headline": [
+        "设备作息",
+        "心中有数"
+      ],
+      "support": "开关、工作时段与近期动作，集中查看",
+      "pixels": [
+        1600,
+        1200
+      ],
+      "bytes": 535388,
+      "sha256": "79fd008ffc6a5c77269c0146cc5eb9424bdad18e7d816df2d9e974f732f02480",
+      "screenshotSource": "../../snapshot/pc/01-status.jpg",
+      "screenshotSha256": "b31480245a514b460df159a4525b554bff7719a5c05140496bc51c8500c7b5b7",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "开关、工作时段与近期动作\n集中查看"
+    },
+    {
+      "format": "tablet",
+      "number": "02",
+      "file": "tablet/02-settings.png",
+      "page": "关机策略",
+      "headline": [
+        "关机时机",
+        "由你设定"
+      ],
+      "support": "工作时段与空闲阈值，按需配置",
+      "pixels": [
+        1600,
+        1200
+      ],
+      "bytes": 720963,
+      "sha256": "5b27bc6acaa13c809a43575e64ea65ce9bf46d5473e24c25b1e766cb53c29bd4",
+      "screenshotSource": "../../snapshot/pc/02-settings.jpg",
+      "screenshotSha256": "96b917150b2339944b2a7a6a9083721dcd690b9feefc766d1eb05a6d8aa49da8",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作时段与空闲阈值\n按需配置"
+    },
+    {
+      "format": "tablet",
+      "number": "03",
+      "file": "tablet/03-wake.png",
+      "page": "开机计划",
+      "headline": [
+        "按时开机",
+        "有序安排"
+      ],
+      "support": "工作日与周末，分别安排唤醒计划",
+      "pixels": [
+        1600,
+        1200
+      ],
+      "bytes": 650778,
+      "sha256": "9bcb34574dfaf07e3a33b593d1d6c41ad42b8c64033e0d190372488349d34d9d",
+      "screenshotSource": "../../snapshot/pc/03-wake.jpg",
+      "screenshotSha256": "48d1ea66bd7eeb24be2edc68d065aed17d215c74a25bde6f351741fc00123b00",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "工作日与周末\n分别安排唤醒计划"
+    },
+    {
+      "format": "tablet",
+      "number": "04",
+      "file": "tablet/04-logs.png",
+      "page": "运行日志",
+      "headline": [
+        "每次运行",
+        "有迹可查"
+      ],
+      "support": "按日期与结果筛选，回看检测过程",
+      "pixels": [
+        1600,
+        1200
+      ],
+      "bytes": 668247,
+      "sha256": "17c84df99c47e8fd18952dc38217d87f870b0ee974f9d11138a2801ec66e60f8",
+      "screenshotSource": "../../snapshot/pc/04-logs.jpg",
+      "screenshotSha256": "4c7ed9449d961470d925607590583e8c86d0565e681c3c05c1a3d0407d11d78e",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "按日期与结果筛选\n回看检测过程"
+    },
+    {
+      "format": "tablet",
+      "number": "05",
+      "file": "tablet/05-checks.png",
+      "page": "逐项检测",
+      "headline": [
+        "空闲条件",
+        "逐项核对"
+      ],
+      "support": "CPU、网络与会话状态，逐项查看",
+      "pixels": [
+        1600,
+        1200
+      ],
+      "bytes": 706929,
+      "sha256": "852f210cd281820c4d1df61e9da9c7c82b21aeaa6af0f1ced6116f1f7d3fba3c",
+      "screenshotSource": "../../snapshot/pc/05-checks.jpg",
+      "screenshotSha256": "71d770e42447f8e67aee754b2908f1ad4f074164acd8b572fc95fd950862b946",
+      "logoSource": "../../packages/ui/src/assets/app-icon.png",
+      "renderedSupport": "CPU、网络与会话状态\n逐项查看"
+    }
+  ]
+}

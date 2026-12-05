@@ -159,3 +159,11 @@ dist/                     发布产物
 开发验证：`npm run test:wake`，`npm run build && npm run test:wake:api`。Python 源码在 `scripts/wake-runtime.py`，由 `scripts/embed-wake.mjs` 嵌入现有签名执行器，新增逻辑一起验签。发布仍需原执行器签名私钥：`npm run pack:app`；不能使用旧 `.sig` 发布修改过的执行器。
 
 本地免签与 GitHub Actions 正式签名的命令、产物命名及 Secrets 配置见 [FPK 签名说明](docs/FPK_SIGNING.md)。
+
+## 应用预览
+
+统一使用应用商店上架海报，电脑、手机、平板各 5 张。
+
+![应用海报](store-posters/platform-v2/pc/01-status.png)
+
+[查看全部三端海报](docs/SCREENSHOTS.md)

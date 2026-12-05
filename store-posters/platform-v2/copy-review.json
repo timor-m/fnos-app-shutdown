@@ -1,0 +1,62 @@
+[
+  {
+    "file": "pc/01-status.png",
+    "missing": []
+  },
+  {
+    "file": "pc/02-settings.png",
+    "missing": []
+  },
+  {
+    "file": "pc/03-wake.png",
+    "missing": []
+  },
+  {
+    "file": "pc/04-logs.png",
+    "missing": []
+  },
+  {
+    "file": "pc/05-checks.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/01-status.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/02-settings.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/03-wake.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/04-logs.png",
+    "missing": []
+  },
+  {
+    "file": "mobile/05-checks.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/01-status.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/02-settings.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/03-wake.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/04-logs.png",
+    "missing": []
+  },
+  {
+    "file": "tablet/05-checks.png",
+    "missing": []
+  }
+]

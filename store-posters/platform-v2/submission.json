@@ -1,0 +1,210 @@
+{
+  "app": "智能关机",
+  "appId": "app_28ed348584cb2f84",
+  "packageName": "fnos-app-shutdown",
+  "version": "1.2.1",
+  "versionId": "ver_19f5a7545c7c8b46",
+  "consoleUrl": "https://developer.fnnas.com/console/apps/app_28ed348584cb2f84?tab=new-version",
+  "status": "under_review",
+  "submitted": true,
+  "platforms": [
+    "x86",
+    "ARM"
+  ],
+  "minimumSystem": "1.1.3100",
+  "fpk": {
+    "file": "../../dist/release-1.2.1/fnos-app-shutdown-1.2.1.fpk",
+    "bytes": 282247,
+    "sha256": "13d7f9b315cb105e035a90593a7f2f6e4c6ea2469b1720749086b71252268345",
+    "release": "https://github.com/timor-m/fnos-app-shutdown/releases/tag/v1.2.1"
+  },
+  "screenshots": {
+    "pc": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      }
+    ],
+    "mobile": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      }
+    ],
+    "tablet": [
+      {
+        "alt": "zh-CN 商店截图 1",
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 2",
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 3",
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 4",
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "alt": "zh-CN 商店截图 5",
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      }
+    ]
+  },
+  "reviewNote": "1.2.1 为签名与打包更新：升级 fnpack 至 1.3.3，正式 FPK 使用开发者证书签名，保留执行器独立签名与公钥验签，并提供 SHA-256 校验。\n补充电脑、手机、平板各 5 张商店海报，界面来自真实应用，使用虚构演示数据。已通过构建、回归、唤醒计划及 API 测试。\n应用依赖 Node.js 22；执行器部署需 Python 3.8+、systemd。RTC 定时开机需主板及 BIOS/UEFI 支持并持续供电，实际关机后唤醒能力需结合设备实测；本次未进行 NAS 真机安装或关机唤醒验收。",
+  "developerDisplay": "developer_only",
+  "developer": "timor-m",
+  "autoEnterOfficialBeta": true,
+  "persistenceVerifiedAfterReload": true,
+  "preparedAt": "2026-12-02T14:35:46.989Z",
+  "submittedAt": "2026-12-02T14:38:18.246Z",
+  "platformStatusText": "正在审核中，请耐心等待审核结果。",
+  "screenshotsCheckedAtSubmission": {
+    "桌面": [
+      {
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      },
+      {
+        "complete": true,
+        "height": 1080,
+        "width": 1920
+      }
+    ],
+    "手机": [
+      {
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      },
+      {
+        "complete": true,
+        "height": 1624,
+        "width": 750
+      }
+    ],
+    "平板": [
+      {
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      },
+      {
+        "complete": true,
+        "height": 1200,
+        "width": 1600
+      }
+    ]
+  }
+}
