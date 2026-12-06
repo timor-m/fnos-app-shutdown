@@ -41,6 +41,7 @@ const detail = computed(() => {
       <component :is="badge.icon" :size="15" class="badge-icon" />
       <span class="badge-label">{{ badge.label }}</span>
     </span>
+    <p class="badge-hint">最近上报执行器版本：{{ status?.script_version || "未知（尚未读取到版本）" }} · 应用包内版本：{{ appVersion || "未知" }}</p>
     <p v-if="badge.hint || detail" class="badge-hint">{{ detail || badge.hint }}</p>
   </div>
 </template>
