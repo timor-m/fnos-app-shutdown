@@ -30,7 +30,7 @@ QQ 群：`657153308`。欢迎扫码加入，交流使用经验、反馈问题和
 
 ## 应用海报
 
-电脑、手机、平板各 5 张海报，统一存放在 `snapshots` 目录；[查看完整海报文档](docs/SCREENSHOTS.md)。
+优先展示电脑端，其次为手机端；[查看包含平板在内的三端完整海报](docs/SCREENSHOTS.md)。
 
 ### 电脑
 
@@ -55,18 +55,6 @@ QQ 群：`657153308`。欢迎扫码加入，交流使用经验、反馈问题和
 | 运行日志 | 逐项检测 |
 | --- | --- |
 | ![手机运行日志海报](snapshots/mobile/04-logs.png) | ![手机逐项检测海报](snapshots/mobile/05-checks.png) |
-
-### 平板
-
-![平板运行状态海报](snapshots/tablet/01-status.png)
-
-| 关机策略 | 开机计划 |
-| --- | --- |
-| ![平板关机策略海报](snapshots/tablet/02-settings.png) | ![平板开机计划海报](snapshots/tablet/03-wake.png) |
-
-| 运行日志 | 逐项检测 |
-| --- | --- |
-| ![平板运行日志海报](snapshots/tablet/04-logs.png) | ![平板逐项检测海报](snapshots/tablet/05-checks.png) |
 
 ## 环境要求
 
