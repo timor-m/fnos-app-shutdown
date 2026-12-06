@@ -501,7 +501,7 @@ onBeforeUnmount(() => {
           <div v-for="g in displayGroups" :key="g.key" class="log-group">
             <div class="log-group-head">
               <span class="log-group-time">{{ g.legacy ? "较早记录" : g.time }}</span>
-              <span class="log-group-meta">{{ logResultLabels[g.result] }} · {{ g.rows.length }} 行</span>
+              <span class="log-group-meta" :class="`result-${g.result}`">{{ logResultLabels[g.result] }} · {{ g.rows.length }} 行</span>
             </div>
             <div
               v-for="row in g.rows"

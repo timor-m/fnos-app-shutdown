@@ -239,6 +239,34 @@ export interface WakeConfig {
   plans: WakePlan[];
 }
 export interface WakeEvent { id: string; note: string; timestamp: number; at: string }
+export type RestartPlan = WakePlan;
+export interface RestartConfig {
+  version: number;
+  enabled: boolean;
+  plans: RestartPlan[];
+}
+export interface RestartData {
+  config: RestartConfig;
+  revision: string;
+  config_error: string | null;
+  preview: WakeEvent[];
+  next_restart: WakeEvent | null;
+  state: {
+    version?: string;
+    checked_at?: string;
+    result?: "armed" | "restart" | "disabled" | "error";
+    error?: string | null;
+    next_restart?: number | null;
+    applied_config?: RestartConfig;
+    last_slot?: string;
+    last_run?: WakeEvent;
+  } | null;
+  installed: boolean;
+  status_error: string | null;
+  timezone: string;
+  server_time: string;
+}
+
 export interface WakeData {
   config: WakeConfig;
   revision: string;

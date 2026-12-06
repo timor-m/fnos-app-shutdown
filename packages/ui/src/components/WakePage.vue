@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { AlarmClock, Check, CircleAlert, Clock3, Plus, RefreshCw, Save, Trash2 } from "lucide-vue-next";
+import { AlarmClock, Check, ChevronDown, CircleAlert, Clock3, Plus, RefreshCw, Save, Trash2 } from "lucide-vue-next";
 import { apiGet, apiSend, type WakeConfig, type WakeData, type WakePlan } from "../api";
-import TimePicker from "./TimePicker.vue";
+import { formatWeekdays } from "../utils";
 import SelectField from "./SelectField.vue";
+import ScheduleFields from "./ScheduleFields.vue";
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ "open-deploy": [] }>();
@@ -18,9 +19,11 @@ const saving = ref(false);
 const error = ref("");
 const message = ref("");
 const removedPlan = ref<{ plan: WakePlan; index: number } | null>(null);
+const expandedPlan = ref<string | null>(null);
 function removePlan(index: number) {
   if (!draft.value) return;
   const [plan] = draft.value.plans.splice(index, 1);
+  if (expandedPlan.value === plan.id) expandedPlan.value = null;
   removedPlan.value = { plan, index };
 }
 function undoRemove() {
@@ -28,11 +31,7 @@ function undoRemove() {
   draft.value.plans.splice(removedPlan.value.index, 0, removedPlan.value.plan);
   removedPlan.value = null;
 }
-function matchesDays(plan: WakePlan, selected: number[]) {
-  return plan.weekdays.length === selected.length && selected.every(d => plan.weekdays.includes(d));
-}
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== baseline.value);
-const days = [{ value: 1, label: "一" }, { value: 2, label: "二" }, { value: 3, label: "三" }, { value: 4, label: "四" }, { value: 5, label: "五" }, { value: 6, label: "六" }, { value: 0, label: "日" }];
 const selectedDevice = computed(() => {
   if (!data.value || !draft.value) return null;
   if (draft.value.device !== "auto") return data.value.devices.find(d => d.id === draft.value!.device) || null;
@@ -78,6 +77,7 @@ function accept(result: WakeData, replaceDraft: boolean) {
   if (replaceDraft) {
     draft.value = JSON.parse(JSON.stringify(result.config));
     removedPlan.value = null;
+    if (!draft.value.plans.some(p => p.id === expandedPlan.value)) expandedPlan.value = null;
     baseline.value = JSON.stringify(draft.value);
     revision.value = result.revision;
   }
@@ -109,11 +109,10 @@ function add() {
   if (!draft.value || draft.value.plans.length >= 64) return;
   // Works on fnOS HTTP origins where crypto.randomUUID may not be exposed.
   const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
-  draft.value.plans.push({ id: Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""), enabled: true, time: "08:00", weekdays: [1, 2, 3, 4, 5], note: "" });
+  const id = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  draft.value.plans.push({ id, enabled: true, time: "08:00", weekdays: [1, 2, 3, 4, 5], note: "" });
+  expandedPlan.value = id;
   message.value = "";
-}
-function toggleDay(plan: WakePlan, day: number) {
-  plan.weekdays = plan.weekdays.includes(day) ? plan.weekdays.filter(d => d !== day) : [...plan.weekdays, day].sort();
 }
 function fmt(at: string) {
   // ISO returned by the NAS already contains its timezone; never convert to browser timezone.
@@ -164,30 +163,32 @@ onBeforeUnmount(() => { clearInterval(timer); window.removeEventListener("before
           <details v-if="data.devices.length" class="wake-help wake-device-list"><summary>设备检测详情 · {{ data.devices.length }} 个 RTC</summary><div v-for="d in data.devices" :key="d.id"><strong>{{ d.id }}</strong> · {{ d.available ? '接口可读，时钟偏差 ' + (d.offset! / 3600) + ' 小时' : d.error }}<span v-if="d.alarm"> · 当前闹钟原始值 {{ d.alarm }}</span></div></details>
           <div class="wake-toolbar"><span class="wake-list-title">开机时间 <span class="wake-count">{{ draft.plans.length }}</span></span><div class="actions-row"><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = true)">全部启用</button><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = false)">全部停用</button><button class="btn primary small" :disabled="draft.plans.length >= 64" @click="add"><Plus :size="14" /> 新增计划</button></div></div>
           <div v-if="!draft.plans.length" class="wake-empty"><AlarmClock :size="30" /><strong>还没有开机计划</strong><span>添加每天、工作日、周末或指定星期的开机时间。</span><button class="btn" @click="add">添加第一个计划</button></div>
-          <article v-for="(plan, index) in draft.plans" :key="plan.id" class="wake-plan" :class="{ 'wake-plan-off': !plan.enabled }">
-            <div class="wake-plan-head"><label class="wake-enable"><input v-model="plan.enabled" class="wake-switch" role="switch" :aria-label="'启用计划 ' + (index + 1)" type="checkbox" /><span>计划 {{ index + 1 }}</span><small class="wake-plan-state">{{ plan.enabled ? '已启用' : '已停用' }}</small></label><button class="btn small wake-delete" :aria-label="'删除计划 ' + (index + 1)" title="删除计划（可撤销）" @click="removePlan(index)"><Trash2 :size="16" /><span>删除</span></button></div>
-            <div class="wake-plan-fields"><div class="wake-field"><span>开机时间</span><TimePicker v-model="plan.time" :aria-label="'计划 ' + (index + 1) + ' 开机时间'" /></div><label class="wake-field">备注<input v-model="plan.note" class="input" maxlength="120" placeholder="例如：工作日早上开机" /></label></div>
-            <div class="wake-repeat"><span class="field-desc">重复</span><div class="wake-presets"><button type="button" :aria-pressed="matchesDays(plan, [0,1,2,3,4,5,6])" :class="{ selected: matchesDays(plan, [0,1,2,3,4,5,6]) }" @click="plan.weekdays = [0,1,2,3,4,5,6]">每天</button><button type="button" :aria-pressed="matchesDays(plan, [1,2,3,4,5])" :class="{ selected: matchesDays(plan, [1,2,3,4,5]) }" @click="plan.weekdays = [1,2,3,4,5]">工作日</button><button type="button" :aria-pressed="matchesDays(plan, [0,6])" :class="{ selected: matchesDays(plan, [0,6]) }" @click="plan.weekdays = [0,6]">周末</button></div><div class="wake-days" role="group" :aria-label="'计划 ' + (index + 1) + ' 重复星期'"><button v-for="day in days" :key="day.value" :aria-pressed="plan.weekdays.includes(day.value)" :aria-label="'星期' + day.label" :class="{ selected: plan.weekdays.includes(day.value) }" @click="toggleDay(plan, day.value)">{{ day.label }}</button></div></div>
+          <article v-for="(plan, index) in draft.plans" :key="plan.id" class="wake-plan" :class="{ 'wake-plan-off': !plan.enabled, 'is-expanded': expandedPlan === plan.id }">
+            <div class="wake-plan-head">
+              <button class="wake-plan-summary" type="button" :aria-expanded="expandedPlan === plan.id" :aria-label="`编辑${plan.time}开机计划`" @click="expandedPlan = expandedPlan === plan.id ? null : plan.id"><strong>{{ plan.time }}</strong><span><b>{{ formatWeekdays(plan.weekdays) }}</b><small>{{ plan.note || '无备注' }}</small></span><ChevronDown :size="16" /></button>
+              <label class="wake-enable" @click.stop><input v-model="plan.enabled" class="wake-switch" role="switch" :aria-label="'启用计划 ' + (index + 1)" type="checkbox" /></label>
+            </div>
+            <div v-if="expandedPlan === plan.id" class="wake-plan-edit"><ScheduleFields :plan="plan" :index="index" time-label="开机时间" /><button class="btn small wake-delete" :aria-label="'删除计划 ' + (index + 1)" title="删除计划（可撤销）" @click="removePlan(index)"><Trash2 :size="16" /><span>删除计划</span></button></div>
           </article>
           <div v-if="removedPlan" class="wake-undo" role="status"><span>已删除计划，保存后生效</span><button class="btn small" :disabled="draft.plans.length >= 64" @click="undoRemove">撤销删除</button></div>
         </fieldset>
         <p v-for="conflict in conflicts" :key="conflict" class="wake-warning" role="alert"><CircleAlert :size="14" /> {{ conflict }}</p>
-        <div class="wake-save" :class="{ 'is-dirty': dirty }"><span role="status">{{ dirty ? '有未保存的修改' : message || '更改保存后约一分钟生效' }}</span><div class="actions-row"><button class="btn" :disabled="saving || !dirty" @click="reset">撤销修改</button><button class="btn primary" :disabled="saving || conflicts.length > 0 || (!dirty && !data.config_error)" @click="save"><Save :size="15" /> {{ saving ? '保存中…' : '保存配置' }}</button></div></div>
+        <div v-if="dirty || message" class="wake-save" :class="{ 'is-dirty': dirty }"><span role="status">{{ dirty ? '有未保存的修改' : message }}</span><div v-if="dirty" class="actions-row"><button class="btn" :disabled="saving" @click="reset">撤销修改</button><button class="btn primary" :disabled="saving || conflicts.length > 0" @click="save"><Save :size="15" /> {{ saving ? '保存中…' : '保存配置' }}</button></div></div>
       </section>
 
-      <section class="panel"><header class="panel-header"><h2 class="panel-title"><Clock3 :size="18" /> 未来 7 天</h2><span>依据已保存配置 · NAS 时间</span></header><p v-if="!data.config.enabled" class="wake-notice wake-preview-note">定时开机已关闭 · 以下为计划预览</p><p v-if="dirty" class="field-desc">当前编辑尚未保存，预览将在保存后更新。</p><div v-if="data.next_wake" class="wake-next"><span>下一计划时间</span><strong>{{ fmt(data.next_wake.at) }}</strong><span>{{ data.next_wake.note }}</span></div><div v-if="!data.preview.length" class="wake-empty">未来 7 天没有启用的开机计划。</div><ol v-else class="wake-preview"><li v-for="event in data.preview" :key="event.id + event.timestamp"><time>{{ fmt(event.at) }}</time><span>{{ event.note || '定时开机' }}</span></li></ol></section>
+      <details class="panel wake-future"><summary><Clock3 :size="16" /><strong>未来 7 天</strong><span>{{ data.preview.length }} 次安排</span></summary><p v-if="!data.config.enabled" class="wake-notice wake-preview-note">定时开机已关闭 · 以下为计划预览</p><p v-if="dirty" class="field-desc">当前编辑尚未保存，预览将在保存后更新。</p><div v-if="!data.preview.length" class="wake-empty">未来 7 天没有启用的开机计划。</div><ol v-else class="wake-preview"><li v-for="event in data.preview" :key="event.id + event.timestamp"><time>{{ fmt(event.at) }}</time><span>{{ event.note || '定时开机' }}</span></li></ol></details>
       <section v-if="data.state?.history?.length" class="panel"><header class="panel-header"><h2 class="panel-title"><Check :size="18" /> 最近同步记录</h2></header><ul class="wake-history"><li v-for="(item, i) in data.state.history" :key="i"><time>{{ fmt(item.at) }}</time><span>{{ item.message }}</span></li></ul></section>
     </template>
   </div>
 </template>
 
-<style scoped>
+<style>
 /* One compact scale for mouse and touch; no competing minimum-height overrides. */
 .wake-page { display: grid; gap: 10px; font-size: 12px; }
 .wake-page > .panel { margin-top: 0; padding: 12px; }
-.panel-header { gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
-.panel-title { font-size: 14px; gap: 6px; }
-.panel-header > span, .wake-page .field-desc { font-size: 12px; line-height: 1.5; }
+.wake-page .panel-header { gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.wake-page .panel-title { font-size: 14px; gap: 6px; }
+.wake-page .panel-header > span, .wake-page .field-desc { font-size: 12px; line-height: 1.5; }
 .wake-page .btn { box-sizing: border-box; height: 30px; min-height: 0; padding: 0 9px; gap: 4px; border-radius: 6px; font-size: 12px; line-height: 1; font-weight: 500; background: var(--bg-card); box-shadow: none; transform: none; }
 .wake-page .btn.primary { background: var(--brand); border-color: var(--brand); color: white; }
 .wake-page .btn:disabled { opacity: .5; cursor: default; }
@@ -212,9 +213,9 @@ onBeforeUnmount(() => { clearInterval(timer); window.removeEventListener("before
 .wake-master strong { font-size: 13px; font-weight: 600; }
 .wake-master small { margin-left: 10px; color: var(--text-2); font-size: 12px; font-weight: 400; }
 .wake-field { display: grid; gap: 4px; font-size: 12px; min-width: 0; color: var(--text-2); }
-.wake-field .input, .wake-plan-fields :deep(.time-picker-trigger) { box-sizing: border-box; width: 100%; height: 30px; min-height: 0; padding: 4px 8px; font-family: inherit; font-size: 13px; line-height: 20px; border-radius: 6px; }
-.wake-plan-fields :deep(.time-picker-trigger) { gap: 5px; }
-.wake-plan-fields :deep(.time-picker-trigger svg) { width: 14px; height: 14px; }
+.wake-field .input, .wake-plan-fields .time-picker-trigger { box-sizing: border-box; width: 100%; height: 30px; min-height: 0; padding: 4px 8px; font-family: inherit; font-size: 13px; line-height: 20px; border-radius: 6px; }
+.wake-plan-fields .time-picker-trigger { gap: 5px; }
+.wake-plan-fields .time-picker-trigger svg { width: 14px; height: 14px; }
 input.wake-switch { appearance: none; -webkit-appearance: none; box-sizing: border-box; flex-shrink: 0; width: 30px; height: 18px; margin: 0; padding: 0; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-inset); position: relative; cursor: pointer; }
 input.wake-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; background: var(--text-2); border-radius: 50%; }
 input.wake-switch:checked { background: var(--brand); border-color: var(--brand); }
@@ -256,7 +257,24 @@ input.wake-switch:disabled { cursor: default; opacity: .5; }
 .wake-preview, .wake-history { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; }
 .wake-preview li, .wake-history li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); }
 .wake-preview span, .wake-history span { overflow-wrap: anywhere; }
-time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
+.wake-page time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
+.wake-plan { padding: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+.wake-plan-off { background: transparent; }
+.wake-plan-off .wake-plan-summary { opacity: .58; }
+.wake-plan-head { flex-wrap: nowrap; min-height: 62px; margin: 0; }
+.wake-plan-summary { display: grid; grid-template-columns: 64px minmax(0, 1fr) 18px; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 60px; padding: 8px 0; border: 0; background: transparent; color: var(--text-1); text-align: left; cursor: pointer; }
+.wake-plan-summary > strong { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wake-plan-summary > span { display: grid; gap: 3px; min-width: 0; }
+.wake-plan-summary b { font-size: 12px; font-weight: 500; }
+.wake-plan-summary small { overflow: hidden; color: var(--text-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.wake-plan-summary svg { color: var(--text-3); transition: transform .15s ease; }
+.wake-plan.is-expanded .wake-plan-summary svg { transform: rotate(180deg); }
+.wake-plan-edit { margin-bottom: 10px; padding: 12px; border-radius: 6px; background: var(--bg-inset); }
+.wake-plan-edit .wake-delete { margin-top: 8px; margin-left: auto; display: flex; }
+.wake-future > summary { display: flex; align-items: center; gap: 7px; min-height: 30px; list-style: none; cursor: pointer; color: var(--text-1); }
+.wake-future > summary::-webkit-details-marker { display: none; }
+.wake-future > summary > span { margin-left: auto; color: var(--text-2); font-size: 12px; }
+.wake-future[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 @media (max-width: 760px) {
   .wake-page > .panel { padding: 10px; }
   .wake-detection-grid { grid-template-columns: 1fr; gap: 0; border-radius: 6px; overflow: hidden; }

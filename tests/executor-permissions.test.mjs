@@ -40,3 +40,30 @@ migrate_privileged_permissions
     const outside=join(dir,'outside');await writeFile(outside,old+'\n');await symlink(outside,rules);assert.equal(run().status,1);assert.equal(await readFile(outside,'utf8'),old+'\n');
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('verified executor fills only the exact missing restart cron without overwriting custom files', async () => {
+  const dir=await mkdtemp(join(process.cwd(),'work/restart-cron-'));
+  const script=join(dir,'installed.sh'),cron=join(dir,'restart.cron');
+  const expected=`* * * * * root ${script} --restart-tick\n`;
+  const harness=source+`
+INSTALLED_EXECUTOR="$TEST_DIR/installed.sh"
+RESTART_CRON_FILE="$TEST_DIR/restart.cron"
+id() { printf '0'; }
+mktemp() { command mktemp "$TEST_DIR/restart.XXXXXX"; }
+chown() { :; }
+sync() { :; }
+ensure_restart_service
+`;
+  await writeFile(script,harness);
+  const run=(path=script)=>spawnSync('bash',[path],{encoding:'utf8',env:{...process.env,TEST_DIR:dir}});
+  try {
+    assert.equal(run().status,0);assert.equal(await readFile(cron,'utf8'),expected);
+    assert.equal((await stat(cron)).mode & 0o777,0o644);
+    const inode=(await stat(cron)).ino;assert.equal(run().status,0);assert.equal((await stat(cron)).ino,inode);
+    await writeFile(cron,'# administrator custom cron\n');assert.equal(run().status,1);assert.equal(await readFile(cron,'utf8'),'# administrator custom cron\n');
+    const outside=join(dir,'outside');await writeFile(outside,expected);await unlink(cron);await symlink(outside,cron);
+    assert.equal(run().status,1);assert.equal(await readFile(outside,'utf8'),expected);
+    await unlink(cron);const untrusted=join(dir,'package-copy.sh');await writeFile(untrusted,harness);
+    assert.equal(run(untrusted).status,0);await assert.rejects(stat(cron),/ENOENT/);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});

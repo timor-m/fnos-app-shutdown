@@ -182,7 +182,7 @@ onMounted(() => { void load(); });
           <ListOrdered :size="18" />
           部署步骤
         </h2>
-        <span>首次使用开机计划需重新部署</span>
+        <span>用于首次安装或手动修复</span>
       </header>
 
       <div class="steps">
@@ -191,7 +191,7 @@ onMounted(() => { void load(); });
           <div class="step-body">
             <p class="step-title">复制部署命令</p>
             <p class="field-desc">
-              安装执行器、开机计划服务、cron 和必要的 sudo 检测权限。需要系统 Python 3.8+。
+              安装执行器、开机与重启计划服务、cron 和必要的 sudo 检测权限。需要系统 Python 3.8+。
             </p>
             <p v-if="servicePort === null" class="badge-hint warn">
               未检测到服务端口，请先完成端口配置或使用下方手动安装方式。

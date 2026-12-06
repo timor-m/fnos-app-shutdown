@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { ListChecks, RotateCcw, Settings2, Undo2 } from "lucide-vue-next";
 import { apiGet, apiSend, type ShutdownConfig } from "../api";
 import TimePicker from "./TimePicker.vue";
@@ -8,7 +8,15 @@ const loading = ref(true);
 const loadError = ref("");
 const saving = ref(false);
 const saveError = ref("");
-const saveOk = ref(false);
+const toastMessage = ref("");
+const toastOk = ref(true);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function showToast(message: string, ok = true) {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastMessage.value = message;
+  toastOk.value = ok;
+  toastTimer = setTimeout(() => { toastMessage.value = ""; }, 3000);
+}
 const fieldErrors = reactive<Record<string, string>>({});
 
 /** §3.1 默认值（「恢复默认」按钮与初始表单共用） */
@@ -52,6 +60,12 @@ function takeSnapshot(): string {
 }
 
 const dirty = computed(() => savedSnapshot.value !== "" && takeSnapshot() !== savedSnapshot.value);
+const enabledCheckCount = computed(() => [
+  form.cpu.enabled, form.load.enabled, form.users.enabled, form.ssh.enabled, form.diskIo.enabled,
+  form.network.enabled, form.minUptime.enabled, form.smbSessions.enabled, form.tcpSessions.enabled,
+  form.downloadActive.enabled, form.vmRunning.enabled, form.processRunning.enabled, form.diskScrub.enabled,
+  form.hostOnline.enabled, form.calendarRules.enabled
+].filter(Boolean).length);
 
 /** 放弃修改，恢复为已保存值 */
 function resetToSaved() {
@@ -66,8 +80,6 @@ function resetDefaults() {
 
 // ---------- 总开关：即时保存立即生效（紧急开关不做表单式暂存） ----------
 const masterWorking = ref(false);
-const masterMsg = ref("");
-const masterMsgOk = ref(true);
 
 /**
  * 总开关切换后立即 PUT：以「上次保存的值 + 新开关状态」为负载，
@@ -75,26 +87,23 @@ const masterMsgOk = ref(true);
  */
 async function onMasterToggle() {
   if (!savedSnapshot.value || masterWorking.value) return;
-  const baseState = JSON.parse(savedSnapshot.value) as ReturnType<typeof defaultForm>;
+  const previousSnapshot = savedSnapshot.value;
+  const baseState = JSON.parse(previousSnapshot) as ReturnType<typeof defaultForm>;
   baseState.enabled = form.enabled;
   const payload = buildConfig(baseState, false);
   if (!payload) return; // 快照来自已保存值，必然合法；防御
+  savedSnapshot.value = JSON.stringify(baseState);
   masterWorking.value = true;
-  masterMsg.value = "";
+  toastMessage.value = "";
   try {
     const data = await apiSend<{ config: ShutdownConfig }>("PUT", "config", payload);
-    savedSnapshot.value = JSON.stringify(baseState);
-    masterMsgOk.value = true;
-    masterMsg.value = data.config.enabled ? "已开启，立即生效" : "已关闭，立即生效";
+    showToast(data.config.enabled ? "已开启，立即生效" : "已关闭，立即生效");
   } catch (err) {
     form.enabled = !form.enabled; // 失败回滚开关
-    masterMsgOk.value = false;
-    masterMsg.value = err instanceof Error ? err.message : "操作失败";
+    savedSnapshot.value = previousSnapshot;
+    showToast(err instanceof Error ? err.message : "操作失败", false);
   } finally {
     masterWorking.value = false;
-    setTimeout(() => {
-      masterMsg.value = "";
-    }, 3000);
   }
 }
 
@@ -388,7 +397,7 @@ async function load() {
 
 async function save() {
   saveError.value = "";
-  saveOk.value = false;
+  toastMessage.value = "";
   const config = buildConfig(form, true);
   if (!config) {
     saveError.value = "存在非法字段，请按提示修正后再保存";
@@ -399,10 +408,7 @@ async function save() {
     const data = await apiSend<{ config: ShutdownConfig }>("PUT", "config", config);
     fillFromConfig(data.config);
     savedSnapshot.value = takeSnapshot();
-    saveOk.value = true;
-    setTimeout(() => {
-      saveOk.value = false;
-    }, 3000);
+    showToast("已保存，最迟一个检查周期后生效。");
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : "保存失败";
   } finally {
@@ -413,6 +419,9 @@ async function save() {
 onMounted(() => {
   void load();
 });
+onBeforeUnmount(() => {
+  if (toastTimer) clearTimeout(toastTimer);
+});
 </script>
 
 <template>
@@ -422,7 +431,7 @@ onMounted(() => {
     <button class="btn" type="button" @click="load">重试</button>
   </div>
 
-  <div v-else class="settings-page" :class="{ 'has-save-bar': dirty }">
+  <div v-else class="settings-page" :class="{ 'has-save-bar': dirty, 'is-disabled': !form.enabled }">
     <!-- 全局区 -->
     <section class="panel">
       <header class="panel-header">
@@ -438,7 +447,7 @@ onMounted(() => {
           <label class="field-label">总开关</label>
           <p class="field-desc">切换后立即生效，无需保存；关闭后执行器触发即退出，不会执行任何检查与关机。</p>
         </div>
-        <label class="switch">
+        <label class="switch" @click.stop>
           <input
             v-model="form.enabled"
             type="checkbox"
@@ -447,10 +456,10 @@ onMounted(() => {
           />
           <span class="slider"></span>
         </label>
-        <span v-if="masterMsg" class="master-msg" :class="{ err: !masterMsgOk }">{{ masterMsg }}</span>
       </div>
+      <p v-if="!form.enabled" class="disabled-notice" role="status">已停用；可编辑和保存，不会自动关机。</p>
 
-      <div class="field-row">
+      <div class="field-row dependent-setting">
         <div class="field-main">
           <label class="field-label">工作时段</label>
           <p class="field-desc">左闭右开；开始晚于结束表示跨零点（如 23:00 – 08:00）。</p>
@@ -471,7 +480,7 @@ onMounted(() => {
       <p v-if="fieldErrors.windowEnd" class="field-error">{{ fieldErrors.windowEnd }}</p>
       <p v-else-if="crossMidnightHint" class="cross-hint">{{ crossMidnightHint }}</p>
 
-      <div class="field-row">
+      <div class="field-row dependent-setting">
         <div class="field-main">
           <label class="field-label">检查间隔（秒）</label>
           <p class="field-desc">监控循环每轮间隔，范围 10–3600，默认 60。</p>
@@ -485,7 +494,7 @@ onMounted(() => {
       </div>
       <p v-if="fieldErrors.checkIntervalSec" class="field-error">{{ fieldErrors.checkIntervalSec }}</p>
 
-      <div class="field-row">
+      <div class="field-row dependent-setting">
         <div class="field-main">
           <label class="field-label">最大检查轮次</label>
           <p class="field-desc">达到轮次后本轮监控放弃关机，范围 1–720，默认 60。</p>
@@ -507,24 +516,24 @@ onMounted(() => {
           <ListChecks :size="18" />
           检查项
         </h2>
-        <span>全部启用项通过才会关机；未启用的项视为通过</span>
+        <span>{{ enabledCheckCount }} / 15 项启用 · 点击项目编辑参数</span>
       </header>
 
       <div class="check-grid">
-        <article class="check-card" :class="{ off: !form.cpu.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.cpu.enabled }" :open="form.cpu.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">CPU 使用率</label>
               <p class="field-desc">实时采样的 CPU 使用率不高于上限才通过。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.cpu.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.cpu.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.cpu.enabled }">
             <label class="param-label">使用率上限（%，0–100）</label>
             <div class="input-wrap">
@@ -533,85 +542,85 @@ onMounted(() => {
             </div>
             <p v-if="fieldErrors['cpu.maxPercent']" class="field-error">{{ fieldErrors["cpu.maxPercent"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.load.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.load.enabled }" :open="form.load.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">系统负载</label>
               <p class="field-desc">load1 与 load5 均低于「核数 × 每核上限」才通过。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.load.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.load.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.load.enabled }">
             <label class="param-label">每核负载上限（0–64）</label>
             <input v-model="form.load.maxPerCore" class="input" type="text" inputmode="decimal" :disabled="!form.load.enabled" />
             <p v-if="fieldErrors['load.maxPerCore']" class="field-error">{{ fieldErrors["load.maxPerCore"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.users.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.users.enabled }" :open="form.users.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">登录用户</label>
               <p class="field-desc">活跃登录用户（不含 root）不超过上限才通过。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.users.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.users.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.users.enabled }">
             <label class="param-label">活跃用户数上限（0–100）</label>
             <input v-model="form.users.maxActive" class="input" type="text" inputmode="numeric" :disabled="!form.users.enabled" />
             <p v-if="fieldErrors['users.maxActive']" class="field-error">{{ fieldErrors["users.maxActive"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.ssh.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.ssh.enabled }" :open="form.ssh.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">SSH 连接</label>
               <p class="field-desc">所列端口均无已建立连接才通过；留空 = 自动跟随 sshd 配置的 Port（探测失败回退 22）。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.ssh.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.ssh.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.ssh.enabled }">
             <label class="param-label">端口列表（逗号分隔，1–65535；留空自动检测）</label>
             <input v-model="form.ssh.ports" class="input" type="text" placeholder="8975" :disabled="!form.ssh.enabled" />
             <p v-if="fieldErrors['ssh.ports']" class="field-error">{{ fieldErrors["ssh.ports"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.diskIo.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.diskIo.enabled }" :open="form.diskIo.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">磁盘 IO</label>
               <p class="field-desc">IO 等待（iowait）低于上限才通过。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.diskIo.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.diskIo.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.diskIo.enabled }">
             <label class="param-label">iowait 上限（%，0–100）</label>
             <div class="input-wrap">
@@ -620,22 +629,22 @@ onMounted(() => {
             </div>
             <p v-if="fieldErrors['diskIo.maxIowaitPercent']" class="field-error">{{ fieldErrors["diskIo.maxIowaitPercent"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.network.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.network.enabled }" :open="form.network.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">网络活动</label>
               <p class="field-desc">接收（与发送）速率低于上限才通过；可排除本机与容器网桥接口。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.network.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.network.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.network.enabled }">
             <label class="param-label">接收速率上限（KB/s，0–1048576）</label>
             <div class="input-wrap">
@@ -653,22 +662,22 @@ onMounted(() => {
             <input v-model="form.network.excludeInterfaces" class="input" type="text" :disabled="!form.network.enabled" />
             <p v-if="fieldErrors['network.excludeInterfaces']" class="field-error">{{ fieldErrors["network.excludeInterfaces"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.minUptime.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.minUptime.enabled }" :open="form.minUptime.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">最小运行时间</label>
               <p class="field-desc">系统开机不足指定时长时不关机，防 WoL/定时唤醒后被立即关机。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.minUptime.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.minUptime.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.minUptime.enabled }">
             <label class="param-label">最小运行时长（0–86400）</label>
             <div class="input-wrap">
@@ -677,7 +686,7 @@ onMounted(() => {
             </div>
             <p v-if="fieldErrors['minUptime.minSec']" class="field-error">{{ fieldErrors["minUptime.minSec"] }}</p>
           </div>
-        </article>
+        </details>
 
         <article class="check-card" :class="{ off: !form.smbSessions.enabled }">
           <div class="check-head">
@@ -687,7 +696,7 @@ onMounted(() => {
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.smbSessions.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.smbSessions.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
@@ -695,41 +704,41 @@ onMounted(() => {
           </div>
         </article>
 
-        <article class="check-card" :class="{ off: !form.tcpSessions.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.tcpSessions.enabled }" :open="form.tcpSessions.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">TCP 连接</label>
               <p class="field-desc">指定端口存在 ESTABLISHED 连接时不关机（如 8005 媒体、5666 管理）。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.tcpSessions.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.tcpSessions.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.tcpSessions.enabled }">
             <label class="param-label">端口列表（逗号分隔，1–65535；留空 = 直接通过）</label>
             <input v-model="form.tcpSessions.ports" class="input" type="text" placeholder="8005, 5666, 5667, 443, 80" :disabled="!form.tcpSessions.enabled" />
             <p v-if="fieldErrors['tcpSessions.ports']" class="field-error">{{ fieldErrors["tcpSessions.ports"] }}</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.downloadActive.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.downloadActive.enabled }" :open="form.downloadActive.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">下载活跃</label>
               <p class="field-desc">指定端口活跃连接数超阈值时不关机（qBittorrent/aria2 等下载器）。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.downloadActive.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.downloadActive.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.downloadActive.enabled }">
             <label class="param-label">端口列表（逗号分隔，1–65535；留空 = 连接数恒为 0）</label>
             <input v-model="form.downloadActive.ports" class="input" type="text" :disabled="!form.downloadActive.enabled" />
@@ -738,7 +747,7 @@ onMounted(() => {
             <input v-model="form.downloadActive.maxConnections" class="input" type="text" inputmode="numeric" :disabled="!form.downloadActive.enabled" />
             <p v-if="fieldErrors['downloadActive.maxConnections']" class="field-error">{{ fieldErrors["downloadActive.maxConnections"] }}</p>
           </div>
-        </article>
+        </details>
 
         <article class="check-card" :class="{ off: !form.vmRunning.enabled }">
           <div class="check-head">
@@ -748,7 +757,7 @@ onMounted(() => {
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.vmRunning.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.vmRunning.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
@@ -756,26 +765,26 @@ onMounted(() => {
           </div>
         </article>
 
-        <article class="check-card" :class="{ off: !form.processRunning.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.processRunning.enabled }" :open="form.processRunning.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">关键进程</label>
               <p class="field-desc">指定进程在运行时不关机（如 ffmpeg、trim.face_det）。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.processRunning.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.processRunning.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.processRunning.enabled }">
             <label class="param-label">进程名（精确匹配，逗号分隔；留空 = 直接通过）</label>
             <input v-model="form.processRunning.names" class="input" type="text" placeholder="ffmpeg, trim.face_det" :disabled="!form.processRunning.enabled" />
             <p v-if="fieldErrors['processRunning.names']" class="field-error">{{ fieldErrors["processRunning.names"] }}</p>
           </div>
-        </article>
+        </details>
 
         <article class="check-card" :class="{ off: !form.diskScrub.enabled }">
           <div class="check-head">
@@ -785,7 +794,7 @@ onMounted(() => {
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.diskScrub.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.diskScrub.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
@@ -793,20 +802,20 @@ onMounted(() => {
           </div>
         </article>
 
-        <article class="check-card" :class="{ off: !form.hostOnline.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.hostOnline.enabled }" :open="form.hostOnline.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">主机在线</label>
               <p class="field-desc">指定 IP 在线（ping 可达）时不关机，如电视/手机/电脑。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.hostOnline.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.hostOnline.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.hostOnline.enabled }">
             <label class="param-label">IP / 主机名（逗号分隔；留空 = 直接通过）</label>
             <input v-model="form.hostOnline.hosts" class="input" type="text" placeholder="192.168.1.10, 192.168.1.20" :disabled="!form.hostOnline.enabled" />
@@ -820,22 +829,22 @@ onMounted(() => {
             </label>
             <p class="field-desc">适用于路由器断电后 NAS 报“网络不可达”或“无路由”的情况。DNS、权限等 ping 错误仍会阻止关机。</p>
           </div>
-        </article>
+        </details>
 
-        <article class="check-card" :class="{ off: !form.calendarRules.enabled }">
-          <div class="check-head">
+        <details class="check-card" :class="{ off: !form.calendarRules.enabled }" :open="form.calendarRules.enabled">
+          <summary class="check-head">
             <div class="field-main">
               <label class="field-label">日历规则</label>
               <p class="field-desc">命中跳过规则的日期不关机。</p>
             </div>
             <div class="check-head-right">
               <span class="check-state">{{ form.calendarRules.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch">
+              <label class="switch" @click.stop>
                 <input v-model="form.calendarRules.enabled" type="checkbox" />
                 <span class="slider"></span>
               </label>
             </div>
-          </div>
+          </summary>
           <div class="check-params" :class="{ disabled: !form.calendarRules.enabled }">
             <label class="param-label">跳过星期（点选，可多选）</label>
             <div class="weekday-row">
@@ -856,7 +865,7 @@ onMounted(() => {
             <input v-model="form.calendarRules.skipDates" class="input" type="text" placeholder="10-01, 01-01" :disabled="!form.calendarRules.enabled" />
             <p v-if="fieldErrors['calendarRules.skipDates']" class="field-error">{{ fieldErrors["calendarRules.skipDates"] }}</p>
           </div>
-        </article>
+        </details>
       </div>
     </section>
 
@@ -878,6 +887,6 @@ onMounted(() => {
         {{ saving ? "保存中..." : "保存设置" }}
       </button>
     </div>
-    <div v-if="saveOk" class="save-toast" role="status">已保存，最迟一个检查周期后生效。</div>
+    <div v-if="toastMessage" class="save-toast" :class="{ err: !toastOk }" role="status">{{ toastMessage }}</div>
   </div>
 </template>

@@ -70,6 +70,29 @@ test('failed poweroff records an error rather than leaving success as the final 
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('normal polling stays silent and the final summary retains only the last busy reason', async () => {
+  const { logs, status } = await execute({ max_checks: 2 }, `in_window() { return 0; }\ncheck_enabled() { [ "$1" = cpu ]; }\ncheck_cpu() { R_STATUS=BUSY; R_DETAIL='cpu=50%（阈值 10%）'; return 1; }\nsleep() { :; }`);
+  assert.equal(status.last_action, 'max_rounds_reached');
+  assert.doesNotMatch(logs, /进入监控循环|检查未通过/);
+  assert.equal(logs.split('\n').filter(x => x.includes('[result=max_rounds_reached]')).length, 1);
+  assert.match(logs, /最后阻断: cpu — cpu=50%/);
+  assert.equal(logs.trim().split('\n').length, 2);
+});
+
+test('calendar rule renders Sunday as 周日 while preserving numeric config semantics', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'work/calendar-'));
+  try {
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ checks: { calendar_rules: { enabled: true, skip_weekdays: [0], skip_dates: [] } } }));
+    const harness = source + `\ndate() { case "$1" in +%w) printf '0\\n' ;; +%m-%d) printf '12-06\\n' ;; *) command date "$@" ;; esac; }\ninit_data_paths\nread_config\ncheck_calendar_rules\nprintf '%s\\n' "$R_DETAIL"\n`;
+    const script = join(dir, 'harness.sh'); await writeFile(script, harness);
+    const result = spawnSync('bash', [script], { env: { ...process.env, FNOS_SHUTDOWN_DATA_DIR: dir }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /今天周日/);
+    assert.doesNotMatch(result.stdout, /周0/);
+    assert.match(result.stdout, /skip_weekdays=\[0\]/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('ablation: removing the preliminary status write halves quiet-path writes without changing heartbeat', async () => {
   const duplicate = source.replace('    read_config\n    if [ "$CFG_ENABLED"', '    read_config\n    write_status out_of_window false\n    if [ "$CFG_ENABLED"');
   const before = await execute({}, '', false, duplicate);

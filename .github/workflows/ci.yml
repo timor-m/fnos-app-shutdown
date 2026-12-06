@@ -21,7 +21,7 @@ jobs:
       - name: Run regression tests
         run: node --experimental-strip-types --test tests/*.test.mjs
       - name: Verify wake scheduling
-        run: npm run test:wake && npm run test:wake:api
+        run: npm run test:wake && npm run test:wake:api && npm run test:restart:api
       - name: Upload unsigned test package
         uses: actions/upload-artifact@v4
         with:

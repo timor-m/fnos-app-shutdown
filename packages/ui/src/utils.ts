@@ -26,6 +26,15 @@ export function formatClock(iso: string | null | undefined): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+export function formatWeekdays(days: number[]): string {
+  const matches = (values: number[]) => days.length === values.length && values.every(day => days.includes(day));
+  if (matches([0, 1, 2, 3, 4, 5, 6])) return "每天";
+  if (matches([1, 2, 3, 4, 5])) return "工作日";
+  if (matches([0, 6])) return "周末";
+  const labels = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  return [1, 2, 3, 4, 5, 6, 0].filter(day => days.includes(day)).map(day => labels[day]).join("、") || "未设置";
+}
+
 /** 毫秒差 → 分钟级倒计时文案："2 小时 15 分钟" / "45 分钟" / "不到 1 分钟" */
 export function formatCountdown(ms: number): string {
   if (ms <= 0) return "不到 1 分钟";

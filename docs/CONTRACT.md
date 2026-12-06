@@ -1,6 +1,8 @@
 # fnos-app-shutdown 执行器 ↔ 应用 协作契约（接口规范）
 
-> 版本：v0.14 · 2026-10-29（新增 §13 定时开机）
+> 版本：v0.15 · 2026-12-06（新增 §14 定时重启）
+>
+> 历史：v0.14 · 2026-10-29（新增 §13 定时开机）
 >
 > 历史：v0.13 · 2026-10-02（`host_online` 可选地将明确的路由不可达视为离线）
 >
@@ -234,9 +236,9 @@
 - 自由文本日志，行格式 `[YYYY-MM-DD HH:MM:SS] <消息>`；按自然月滚动
 - **保留策略**：仅保留最近 6 个月（含当月）；executor 每次触发时删除更旧的 `YYYY-MM.log` 并记一行清理日志。应用侧无直接删除权（§2 目录归属）；用户确认后可调用受限清理入口
 - **筛选清理**：服务端按完整月份计算当前日期、运行结果及有效关键词的匹配行数，覆盖未加载记录；关键词仅在“仅显示匹配行”启用时参与。预览返回数量与 SHA-256 快照，确认后清理；仍有明细的会话标题保留。固定无参数入口 `--clear-logs` 仅接收月份、快照与递增行号，从 root 数据目录锚点定位日志，拒绝符号链接，持执行器同一锁核验快照并原子替换；状态与配置不变。执行器占锁或日志变化时拒绝操作。已完成 v1.0.6 部署的设备，由验签更新后的 root 执行器在下一次启动时自动补齐精确清理权限；开发环境使用本地原子替换供验收。
-- **静默触发**：正常的 disabled、skipped、out_of_window 入口只更新 status.json，不写日志；cron 仍每 10 分钟运行，保留心跳与签名更新。配置、跳过文件、升级等异常和实际清理事件仍可记录。
+- **静默触发与轮询**：正常的 disabled、skipped、out_of_window 入口只更新 status.json，不写日志；cron 仍每 10 分钟运行，保留心跳与签名更新。进入监控、检查通过和 BUSY 轮询不写日志；测量失败、配置/跳过文件、升级等异常和实际清理事件仍可记录。仅在发生关机、重启、执行异常或本轮结束（disabled/skipped/window_end/max_rounds_reached）时写终态摘要；max_rounds_reached 附最后阻断项，避免逐轮刷写。
 - **会话分隔标记（契约格式，应用可依赖）**：有日志的触发首次实际写入时生成，消息体以 `=== ` 开头、以 ` ===` 结尾（如 `[2026-08-12 23:30:01] === 触发执行（v0.3.2）===`）。应用可按此标记把日志按「次」分组展示
-- **运行结果标记（契约格式）**：`[result=poweroff|window_end|max_rounds_reached|disabled|skipped|error]` 为终态；`[event=warning]` 标识警告。分隔行的 run 标识区分每次触发。应用可依赖这些固定标记分类，不解析其他消息文案。`poweroff` 仅表示已发起关机，不保证最终关机成功；检查未通过属于正常保护。旧日志无标记归为“历史/未分类”，尚无终态且无警告的新会话为“进行中/无结果”。筛选仅针对已加载日志，支持继续加载。
+- **运行结果标记（契约格式）**：`[result=poweroff|restart|window_end|max_rounds_reached|disabled|skipped|error]` 为终态；`[event=warning]` 标识警告。分隔行的 run 标识区分每次触发。应用可依赖这些固定标记分类，不解析其他消息文案。`poweroff` 仅表示已发起关机，不保证最终关机成功；检查未通过属于正常保护。旧日志无标记归为“历史/未分类”，尚无终态且无警告的新会话为“进行中/无结果”。筛选仅针对已加载日志，支持继续加载。
 - 应用按文件名（月份）列举、分页读取即可
 
 ### 3.5 执行器脚本分发
@@ -349,7 +351,7 @@ executor 的能力**仅限下表，不会增加任何动态脚本/钩子机制**
 - 第一批（v0.5）：`min_uptime`、`smb_sessions`、`tcp_sessions`、`download_active`；`network` 增加 `max_tx_kbps`
 - 第二批（v0.6）：`vm_running`、`process_running`、`disk_scrub`、`host_online`、`calendar_rules`
 
-**动作**：`/sbin/poweroff`（全部启用检查通过时）
+**动作**：`/sbin/poweroff`（全部启用检查通过时）；`/sbin/reboot`（仅 §14 的独立定时重启入口在计划到点时调用）
 
 **候选扩展目录**（仅占位，未实现；届时以「新增可选 checks 字段、默认 disabled」方式加入，遵守 §7 兼容规则。目标机器实测：upsd 未运行、无 NFS 服务）：
 
@@ -429,6 +431,8 @@ C. 动作类
 | GET | `/api/executor/script` | 返回包内脚本原始字节（§3.5） |
 | GET | `/api/executor/status` | §3.3 四态判定结果 + status.json 原文 |
 | GET | `/api/checks/dry-run` | 已部署时经精确 sudoers 规则调用 `--privileged-dry-run`；未部署/规则不可用时回退应用用户 `--dry-run`，并返回 `executionMode` |
+| GET | `/api/restart` | 返回重启配置、内容摘要 revision、未来 7 天预览、下一次重启、root 执行状态和 cron 部署状态 |
+| PUT | `/api/restart` | 校验 revision 与完整配置后原子写 restart.json；并发窗口冲突返回 409 |
 
 UI 三页：
 
@@ -516,3 +520,14 @@ sudo /usr/local/sbin/fnos-shutdown-executor.sh --uninstall
 - RTC 接口可用不等于支持关机唤醒；界面始终将接口检测、写入结果与实际唤醒验证区分。软件无法自动证明 BIOS/固件的 S5 唤醒能力，不自动关机测试。计划少于 120 秒即将触发时阻止本次自动关机，避免关机过程错过闹钟。
 - 禁用/删除全部计划时仅清理本应用仍持有的闹钟；数据目录或配置缺失时清理自己的闹钟。损坏配置不采用默认启用值，报告错误并清理自身闹钟。卸载先移除 wake cron、停止服务、清理拥有的闹钟，再删除执行器和锚点；清理失败保留执行器以供重试。
 - 新增 GET/PUT `/api/wake`；GET 只读检测和预览，PUT 验证后保存，约一分钟内由 root 应用。新版本首次使用需要重新部署以安装额外 cron/systemd；签名更新脚本本身不代表服务已安装。
+
+## 14. 定时重启（v0.15 · 2026-12-06）
+
+新增独立定时重启能力，默认关闭；不改变智能关机窗口、15 项检查和 RTC 开机计划。UI 将关机、重启、开机归入同一「电源」模块，但三套配置与运行语义保持独立。
+
+- 应用原子写 `data/restart.json`：`version:1`、`enabled:bool`、`plans:[{id,enabled,time:"HH:MM",weekdays:[0..6],note}]`。计划规则与 §13 相同：星期 0=周日，最多 64 条，备注最多 120 字，启用的重复星期与时间不得冲突。保存使用原文 SHA-256 作为 revision，序列化比较并拒绝覆盖其他窗口的新配置。
+- 共用签名执行器内嵌的 Python 标准库调度实现，按 NAS 系统时区计算未来 7 天预览。不存在的夏令时墙钟时间跳过，重复时间只执行第一次；重启不依赖 RTC、systemd 关机钩子或 `wake.json`。
+- `--restart-inspect`/`--restart-validate` 从 stdin 接收不超过 64 KiB 的 JSON，无系统写入，任意用户可用；`--restart-tick` 仅 root 调用、无额外参数，数据目录只从既有 root:root 600 锚点读取。新增动作仅为固定 `/sbin/reboot`，不接受路径、环境指定的命令或调用方脚本。
+- root 独立 cron `/etc/cron.d/fnos-shutdown-restart` 每分钟触发一次。仅在当前本地墙钟时间和星期匹配启用计划时重启；不继承智能关机的空闲检查，也不因智能关机或 RTC 总开关关闭而停用。配置缺失按默认关闭处理；配置损坏、数据目录无效或测量失败时不得重启，并在状态中报告错误。
+- 状态写入 root 所有 `/var/lib/fnos-shutdown-restart/status.json`，应用只读。状态记录已应用配置、下一次重启、最近执行、心跳和错误；`last_slot` 防止同一本地分钟重复执行。执行前先写状态与日志，动作失败记录 `[result=error]`，成功发起记录 `[result=restart]`。重启日志写入既有 `executor/YYYY-MM.log`，会话行含 `source=restart`，沿用固定标记解析和清理契约。
+- 新增 GET/PUT `/api/restart`；GET 返回预览与执行状态，PUT 校验后保存。已安装且验签通过的 root 执行器在主流程中自动补齐缺失的固定重启 cron，通常不超过 10 分钟，无需再次 SSH；已有自定义或符号链接 cron 文件不得覆盖，失败时记录警告并保留人工部署修复入口。首次安装仍由 `--install` 安装 cron。卸载先移除重启 cron，再移除执行器与锚点；应用卸载导致数据目录失效时安全退出，不创建目录、不重启。

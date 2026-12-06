@@ -1,7 +1,7 @@
 {
   "name": "fnos-app-shutdown",
-  "version": "1.2.1",
-  "description": "fnOS smart shutdown app: idle checks inside a nightly window trigger poweroff",
+  "version": "1.3.0",
+  "description": "fnOS power app: smart shutdown, scheduled reboot and RTC wake",
   "type": "module",
   "workspaces": [
     "packages/ui",
@@ -24,6 +24,7 @@
     "pack:fpk": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh",
     "test:wake": "python3 -m unittest discover -s tests -p \"test_wake*.py\" -v && node scripts/embed-wake.mjs --check",
     "test:wake:api": "node tests/wake-api.mjs",
+    "test:restart:api": "node tests/restart-api.mjs",
     "pack:fpk:dev": "npm run download:fnpack && npm run pack:app && bash scripts/pack-fpk.sh --nosign",
     "test:packaging": "node --test tests/packaging.test.mjs"
   },

@@ -1,5 +1,5 @@
 export const logResultLabels = {
-  poweroff: "已发起关机", unmet: "条件未满足", skipped: "已跳过", error: "执行异常", warning: "存在警告", pending: "进行中/无结果", unknown: "历史/未分类"
+  poweroff: "已发起关机", restart: "已发起重启", unmet: "条件未满足", skipped: "已跳过", error: "执行异常", warning: "存在警告", pending: "进行中/无结果", unknown: "历史/未分类"
 };
 export type LogResult = keyof typeof logResultLabels;
 
@@ -11,8 +11,8 @@ export function classifyLogRun(lines: string[]): LogResult {
     const message = line.replace(/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] /, "");
     if (/^=== .*，run=[^）]+）===$/.test(message)) result = "pending";
     if (/^\[event=warning\](?: |$)/.test(message)) warning = true;
-    const terminal = /^\[result=(poweroff|window_end|max_rounds_reached|disabled|skipped|error)\](?: |$)/.exec(message)?.[1];
-    if (terminal) result = terminal === "window_end" || terminal === "max_rounds_reached" ? "unmet" : terminal === "disabled" || terminal === "skipped" ? "skipped" : terminal as "poweroff" | "error";
+    const terminal = /^\[result=(poweroff|restart|window_end|max_rounds_reached|disabled|skipped|error)\](?: |$)/.exec(message)?.[1];
+    if (terminal) result = terminal === "window_end" || terminal === "max_rounds_reached" ? "unmet" : terminal === "disabled" || terminal === "skipped" ? "skipped" : terminal as "poweroff" | "restart" | "error";
   }
   return warning && (result === "pending" || result === "unknown") ? "warning" : result;
 }

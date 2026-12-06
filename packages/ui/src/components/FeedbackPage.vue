@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
-import { ArrowLeft, CircleHelp, Copy, Lightbulb, MessageCircle, Plus, RefreshCw, Search, X } from "lucide-vue-next";
-import { apiGet, copyToClipboard } from "../api";
+import { ArrowLeft, Check, CircleHelp, Copy, Lightbulb, MessageCircle, Plus, RefreshCw, Search, X } from "lucide-vue-next";
+import { apiGet, copyToClipboard, fetchAbout } from "../api";
 import FeedbackAttachments from "./FeedbackAttachments.vue";
 import FeedbackAttachmentPicker from "./FeedbackAttachmentPicker.vue";
 
@@ -14,6 +14,9 @@ const items = ref<Ticket[]>([]), selected = ref<Ticket | null>(null);
 const page = ref(1), total = ref(0);
 const q = ref(""), status = ref("");
 const busy = ref(false), error = ref(""), notice = ref("");
+const qqGroup = ref("");
+const qqCopyState = ref<"idle" | "copied" | "error">("idle");
+let qqCopyTimer: ReturnType<typeof setTimeout> | null = null;
 const category = ref("problem"), title = ref(""), description = ref(""), steps = ref(""), message = ref("");
 const files = ref<File[]>([]), messageFiles = ref<File[]>([]);
 const composeDialog = ref<HTMLDialogElement | null>(null);
@@ -108,7 +111,7 @@ function closeCompose() {
 }
 function releaseDialog() { composeDialog.value?.close(); finishClose(); }
 onDeactivated(releaseDialog);
-onBeforeUnmount(releaseDialog);
+onBeforeUnmount(() => { releaseDialog(); if (qqCopyTimer) clearTimeout(qqCopyTimer); });
 async function submit() {
   if (submitting.value || environmentLoading.value || !environment.value) return;
   if (!title.value.trim() || !description.value.trim()) { composeError.value = "请填写标题和详细描述"; return; }
@@ -144,7 +147,16 @@ function statusTone(value: string) {
   return "is-received";
 }
 function time(value: string) { return new Date(value).toLocaleString(); }
-onMounted(() => void run(loadList));
+async function copyQqGroup() {
+  try { await copyToClipboard(qqGroup.value); qqCopyState.value = "copied"; }
+  catch { qqCopyState.value = "error"; }
+  if (qqCopyTimer) clearTimeout(qqCopyTimer);
+  qqCopyTimer = setTimeout(() => { qqCopyState.value = "idle"; }, 2000);
+}
+onMounted(() => {
+  void run(loadList);
+  void fetchAbout().then(result => { qqGroup.value = result.app.qqGroup; }).catch(() => {});
+});
 </script>
 
 <template>
@@ -158,6 +170,7 @@ onMounted(() => void run(loadList));
       <p v-if="!busy && !items.length && !error" class="empty-state">暂无反馈，可以提交使用问题或功能建议。</p>
       <button v-for="item in items" :key="item.number" class="ticket-row" :disabled="busy" @click="open(item.number)"><span><small>{{ item.number }} · {{ categories[item.category] || item.category }}</small><strong>{{ item.title }}</strong><small>{{ time(item.createdAt) }}<span v-if="item.fixedVersion"> · 修复版本 {{ item.fixedVersion }}</span></small></span><span class="ticket-status" :class="statusTone(item.status)">{{ statuses[item.status] || item.status }}</span></button>
       <div v-if="total > 20" class="ticket-toolbar"><button class="btn small" :disabled="busy || page === 1" @click="page--; run(loadList)">上一页</button><span>第 {{ page }} 页 · 共 {{ total }} 条</span><button class="btn small" :disabled="busy || page * 20 >= total" @click="page++; run(loadList)">下一页</button></div>
+      <footer v-if="qqGroup" class="ticket-community"><span><MessageCircle :size="16" /><span>QQ 交流群 <strong>{{ qqGroup }}</strong><small>使用交流、问题讨论与版本建议</small></span></span><button class="btn small qq-copy" :class="{ copied: qqCopyState === 'copied', error: qqCopyState === 'error' }" type="button" :aria-live="qqCopyState === 'idle' ? undefined : 'polite'" @click="copyQqGroup"><Check v-if="qqCopyState === 'copied'" :size="14" /><Copy v-else :size="14" />{{ qqCopyState === 'copied' ? '已复制' : qqCopyState === 'error' ? '复制失败' : '复制群号' }}</button></footer>
     </template>
     <article v-else-if="selected" class="ticket-detail">
       <header class="ticket-detail-header">
@@ -283,6 +296,14 @@ small { color: var(--text-2); }
 .ticket-error { color: var(--danger); }
 .ticket-notice { color: var(--success); }
 .ticket-error, .ticket-notice { margin: 12px 0; font-size: 13px; line-height: 1.7; }
+.ticket-community { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ticket-community > span { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); }
+.ticket-community > span > span { display: grid; gap: 3px; font-size: 12px; }
+.ticket-community strong { color: var(--text-1); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ticket-community small { font-size: 11px; }
+.ticket-community > button { flex-shrink: 0; }
+.ticket-community .qq-copy.copied { border-color: var(--success); color: var(--success); }
+.ticket-community .qq-copy.error { border-color: var(--danger); color: var(--danger); }
 .ticket-detail { padding: 14px 4px 0; min-width: 0; }
 .ticket-detail h3, .ticket-detail h4, .ticket-detail p { margin: 0; }
 .ticket-detail-header { display: grid; gap: 10px; }

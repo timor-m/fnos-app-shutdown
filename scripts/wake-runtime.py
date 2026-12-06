@@ -15,8 +15,10 @@ import time
 VERSION = "1.1.0"
 LIMIT = 65536
 STATE = Path('/var/lib/fnos-shutdown-wake/status.json')
+RESTART_STATE = Path('/var/lib/fnos-shutdown-restart/status.json')
 ANCHOR = Path('/etc/fnos-shutdown-data-dir')
 DEFAULT = dict(version=1, enabled=False, device='auto', alarm_policy='preserve', plans=[])
+RESTART_DEFAULT = dict(version=1, enabled=False, plans=[])
 
 
 def validate(value):
@@ -29,8 +31,14 @@ def validate(value):
     device = value.get('device')
     need(isinstance(device, str) and (device == 'auto' or re.fullmatch(r'rtc[0-9]{1,3}', device)), 'RTC 设备无效')
     need(value.get('alarm_policy') in ('preserve', 'replace'), '闹钟冲突策略无效')
-    plans = value.get('plans')
-    need(isinstance(plans, list) and len(plans) <= 64, '最多配置 64 个开机计划')
+    return dict(version=1, enabled=value['enabled'], device=device, alarm_policy=value['alarm_policy'], plans=validate_plans(value.get('plans'), '开机'))
+
+
+def validate_plans(plans, action):
+    def need(ok, message):
+        if not ok:
+            raise ValueError(message)
+    need(isinstance(plans, list) and len(plans) <= 64, '最多配置 64 个%s计划' % action)
     ids, slots, cleaned = set(), {}, []
     for p in plans:
         need(isinstance(p, dict), '计划必须为对象')
@@ -39,7 +47,7 @@ def validate(value):
         ids.add(ident)
         need(type(p.get('enabled')) is bool, '计划开关必须为布尔值')
         clock = p.get('time')
-        need(isinstance(clock, str) and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', clock), '请输入合法的开机时间')
+        need(isinstance(clock, str) and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', clock), '请输入合法的%s时间' % action)
         days = p.get('weekdays')
         need(isinstance(days, list) and 1 <= len(days) <= 7 and all(type(d) is int and 0 <= d <= 6 for d in days) and len(set(days)) == len(days), '请选择不重复的星期（0–6）')
         note = p.get('note', '')
@@ -50,7 +58,17 @@ def validate(value):
                 need(slot not in slots, '启用计划在同一星期和时间重复，请调整或停用其中一条')
                 slots[slot] = ident
         cleaned.append(dict(id=ident, enabled=p['enabled'], time=clock, weekdays=sorted(days), note=note))
-    return dict(version=1, enabled=value['enabled'], device=device, alarm_policy=value['alarm_policy'], plans=cleaned)
+    return cleaned
+
+
+def validate_restart(value):
+    if not isinstance(value, dict):
+        raise ValueError('重启配置必须为对象')
+    if type(value.get('version')) is not int or value['version'] != 1:
+        raise ValueError('不支持的重启配置版本')
+    if type(value.get('enabled')) is not bool:
+        raise ValueError('总开关必须为布尔值')
+    return dict(version=1, enabled=value['enabled'], plans=validate_plans(value.get('plans'), '重启'))
 
 
 def events(config, now=None, days=7):
@@ -76,6 +94,19 @@ def events(config, now=None, days=7):
     return sorted(result, key=lambda item: (item['timestamp'], item['id']))
 
 
+def due_event(config, now=None):
+    now = time.time() if now is None else now
+    local = dt.datetime.fromtimestamp(now)
+    if local.fold:
+        return None
+    weekday = (local.weekday() + 1) % 7
+    clock = local.strftime('%H:%M')
+    for plan in config['plans']:
+        if plan['enabled'] and plan['time'] == clock and weekday in plan['weekdays']:
+            return dict(id=plan['id'], note=plan['note'], timestamp=int(now), at=local.astimezone().isoformat(), slot=local.strftime('%Y-%m-%dT%H:%M'))
+    return None
+
+
 def read_json(path, default=None):
     try:
         fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -93,7 +124,7 @@ def read_json(path, default=None):
 
 
 def atomic_json(path, value):
-    fd, name = tempfile.mkstemp(prefix='.wake-', dir=str(path.parent))
+    fd, name = tempfile.mkstemp(prefix='.power-', dir=str(path.parent))
     try:
         with os.fdopen(fd, 'w') as handle:
             json.dump(value, handle, ensure_ascii=False)
@@ -257,6 +288,70 @@ class Scheduler:
             raise ValueError('距离开机时间不足 2 分钟，本次自动关机已阻止，请稍后重试')
 
 
+class RestartScheduler:
+    def __init__(self, state_path=RESTART_STATE):
+        self.path = state_path
+        self.state = read_json(state_path, {})
+        if not isinstance(self.state, dict):
+            raise ValueError('重启执行器状态损坏；请检查 root 状态文件')
+
+    def save(self):
+        self.state['version'] = VERSION
+        self.state['checked_at'] = dt.datetime.now().astimezone().isoformat()
+        atomic_json(self.path, self.state)
+
+    def log(self, data_dir, message, now=None):
+        directory = data_dir / 'executor'
+        meta = directory.lstat()
+        if not stat.S_ISDIR(meta.st_mode):
+            raise ValueError('日志目录无效')
+        now = dt.datetime.fromtimestamp(now).astimezone() if now is not None else dt.datetime.now().astimezone()
+        path = directory / (now.strftime('%Y-%m') + '.log')
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+        fd = os.open(str(path), flags, 0o644)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError('日志必须为普通文件')
+            os.write(fd, ('[%s] %s\n' % (now.strftime('%Y-%m-%d %H:%M:%S'), message)).encode())
+        finally:
+            os.close(fd)
+
+    def tick(self, config, data_dir, now=None, action=None):
+        now = time.time() if now is None else now
+        action = action or (lambda: os.execv('/sbin/reboot', ['/sbin/reboot']))
+        future = events(config, now, days=14)
+        active = config['enabled'] and any(p['enabled'] for p in config['plans'])
+        self.state.update(applied_config=config, next_restart=future[0]['timestamp'] if active and future else None, error=None)
+        if not active:
+            self.state['result'] = 'disabled'
+            self.save()
+            return None
+        due = due_event(config, now)
+        if not due:
+            self.state['result'] = 'armed'
+            self.save()
+            return None
+        if self.state.get('last_slot') == due['slot']:
+            self.save()
+            return None
+        self.state.update(result='restart', last_slot=due['slot'], last_run=due)
+        self.save()
+        try:
+            self.log(data_dir, '=== 定时重启（source=restart，run=%s-%s）===' % (due['at'], os.getpid()), now)
+            self.log(data_dir, '[source=restart] 计划到点：%s%s' % (due['at'], ' · ' + due['note'] if due['note'] else ''), now)
+            self.log(data_dir, '[result=restart] 已发起定时重启', now)
+            action()
+        except Exception as exc:
+            self.state.update(result='error', error=str(exc))
+            self.save()
+            try:
+                self.log(data_dir, '[result=error] 定时重启执行失败：%s' % exc, now)
+            except Exception:
+                pass
+            raise
+        return due
+
+
 def anchored_data():
     meta = ANCHOR.lstat()
     if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_gid != 0 or stat.S_IMODE(meta.st_mode) != 0o600:
@@ -284,13 +379,62 @@ def inspect(config):
                 installed=Path('/etc/cron.d/fnos-shutdown-wake').is_file() and Path('/etc/systemd/system/fnos-shutdown-wake.service').is_file())
 
 
+def restart_inspect(config):
+    state, status_error = None, None
+    try:
+        state = read_json(RESTART_STATE, {})
+    except (OSError, ValueError) as exc:
+        status_error = str(exc)
+    now = time.time()
+    future = events(config, now, days=14)
+    end = (dt.datetime.fromtimestamp(now) + dt.timedelta(days=7)).timestamp()
+    return dict(config=config, preview=[e for e in future if e['timestamp'] < end], next_restart=future[0] if future else None,
+                state=state, status_error=status_error, timezone=dt.datetime.now().astimezone().tzname(),
+                server_time=dt.datetime.now().astimezone().isoformat(),
+                installed=Path('/etc/cron.d/fnos-shutdown-restart').is_file())
+
+
+def restart_tick():
+    if os.geteuid() != 0:
+        raise ValueError('非法调用或没有 root 权限')
+    import signal
+    def timeout(_signum, _frame):
+        raise TimeoutError('等待定时重启锁超时')
+    signal.signal(signal.SIGALRM, timeout)
+    fd = os.open('/run/fnos-shutdown-restart.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as lock:
+        signal.alarm(15)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        signal.alarm(0)
+        RESTART_STATE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        meta = RESTART_STATE.parent.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise ValueError('重启状态目录必须为 root 所有且不可被其他用户写入')
+        scheduler = RestartScheduler()
+        try:
+            data_dir = anchored_data()
+            if not data_dir.is_dir():
+                raise ValueError('应用数据目录不存在，本次定时重启已跳过')
+            config = validate_restart(read_json(data_dir / 'restart.json', RESTART_DEFAULT.copy()))
+            scheduler.tick(config, data_dir)
+        except Exception as exc:
+            scheduler.state.update(result='error', error=str(exc))
+            scheduler.save()
+            raise
+
+
 def main(mode):
-    if mode in ('inspect', 'validate'):
+    if mode in ('inspect', 'validate', 'restart-inspect', 'restart-validate'):
         raw = sys.stdin.buffer.read(LIMIT + 1)
         if len(raw) > LIMIT:
             raise ValueError('配置超过 64 KiB')
-        config = validate(json.loads(raw))
-        print(json.dumps(inspect(config) if mode == 'inspect' else config, ensure_ascii=False))
+        restart = mode.startswith('restart-')
+        config = validate_restart(json.loads(raw)) if restart else validate(json.loads(raw))
+        result = restart_inspect(config) if mode == 'restart-inspect' else inspect(config) if mode == 'inspect' else config
+        print(json.dumps(result, ensure_ascii=False))
+        return
+    if mode == 'restart-tick':
+        restart_tick()
         return
     if mode not in ('tick', 'prepare', 'clear', 'resume') or os.geteuid() != 0:
         raise ValueError('非法调用或没有 root 权限')

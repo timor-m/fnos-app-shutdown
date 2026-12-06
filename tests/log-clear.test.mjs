@@ -26,6 +26,12 @@ test('clear matches the full month beyond loaded pages while preserving other da
   assert.deepEqual(matchingLogLines(midnight,{...filter,result:'error'}),[1]);
 });
 
+test('restart sessions use the fixed result marker without changing shutdown classification', () => {
+  const restarted = run('2026-12-01', 'restart-run', 'restart');
+  assert.deepEqual(matchingLogLines(restarted, {...filter, result: 'restart'}), [0,1,2]);
+  assert.deepEqual(matchingLogLines(restarted, {...filter, result: 'poweroff'}), []);
+});
+
 test('preview is read-only, clear checks snapshot, preserves unrelated bytes and never touches status/config', async () => {
   const dir = await mkdtemp(join(process.cwd(),'work/clear-'));
   process.env.STORAGE_DIR=dir; process.env.NODE_ENV='development'; delete process.env.FNOS_SOCKET_PATH;

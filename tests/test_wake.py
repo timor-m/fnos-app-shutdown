@@ -24,6 +24,12 @@ def config(**extra):
     return value
 
 
+def restart_config(**extra):
+    value = dict(version=1, enabled=True, plans=[dict(id='weekly-restart', enabled=True, time='08:00', weekdays=[1], note='维护重启')])
+    value.update(extra)
+    return value
+
+
 class ScheduleTests(unittest.TestCase):
     def setUp(self):
         self.previous = os.environ.get('TZ')
@@ -119,6 +125,11 @@ class RtcTests(unittest.TestCase):
         (path / 'name').write_text('mock RTC')
         (path / 'since_epoch').write_text(str(self.now + offset))
         (path / 'wakealarm').write_text('0')
+
+    def test_utc_rtc_has_zero_offset(self):
+        self.assertEqual(self.rtc.offset('rtc0'), 0)
+        (self.root / 'rtc0/since_epoch').write_text(str(self.now + 60))
+        self.assertEqual(self.rtc.offset('rtc0'), 0)
 
     def test_offset_and_missing_clock(self):
         (self.root / 'rtc0/since_epoch').write_text(str(self.now + 28800))
@@ -323,16 +334,88 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.rtc.alarm('rtc0'), self.now + 100)
 
 
+class RestartTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'executor').mkdir()
+        self.state = self.root / 'restart-status.json'
+        self.scheduler = wake.RestartScheduler(self.state)
+        self.previous = os.environ.get('TZ')
+        os.environ['TZ'] = 'Asia/Shanghai'; time.tzset()
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        if self.previous is None:
+            os.environ.pop('TZ', None)
+        else:
+            os.environ['TZ'] = self.previous
+        time.tzset()
+
+    def test_strict_validation_and_conflicts(self):
+        for change in (dict(enabled='false'), dict(version=True), dict(plans={})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                wake.validate_restart(restart_config(**change))
+        duplicate = restart_config()
+        duplicate['plans'].append(dict(duplicate['plans'][0], id='duplicate'))
+        with self.assertRaisesRegex(ValueError, '重复'):
+            wake.validate_restart(duplicate)
+        duplicate['plans'][1]['enabled'] = False
+        wake.validate_restart(duplicate)
+
+    def test_due_plan_reboots_once_and_writes_state_and_log(self):
+        action = unittest.mock.Mock()
+        before = dt.datetime(2026, 10, 26, 7, 59).timestamp()
+        due = dt.datetime(2026, 10, 26, 8, 0).timestamp()
+        self.assertIsNone(self.scheduler.tick(restart_config(), self.root, before, action))
+        action.assert_not_called()
+        event = self.scheduler.tick(restart_config(), self.root, due, action)
+        self.assertEqual(event['id'], 'weekly-restart')
+        self.scheduler.tick(restart_config(), self.root, due + 20, action)
+        self.assertEqual(action.call_count, 1)
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state['result'], 'restart')
+        self.assertEqual(state['last_slot'], '2026-10-26T08:00')
+        log = (self.root / 'executor' / '2026-10.log').read_text()
+        self.assertIn('source=restart', log)
+        self.assertEqual(log.count('[result=restart]'), 1)
+
+    def test_disabled_and_failed_actions_are_safe_and_visible(self):
+        action = unittest.mock.Mock()
+        now = dt.datetime(2026, 10, 26, 8, 0).timestamp()
+        self.scheduler.tick(restart_config(enabled=False), self.root, now, action)
+        action.assert_not_called()
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'disabled')
+        action.side_effect = OSError('reboot unavailable')
+        with self.assertRaisesRegex(OSError, 'unavailable'):
+            self.scheduler.tick(restart_config(), self.root, now, action)
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'error')
+        self.assertIn('[result=error]', (self.root / 'executor' / '2026-10.log').read_text())
+
+    def test_dst_second_fold_does_not_reboot_twice(self):
+        os.environ['TZ'] = 'America/New_York'; time.tzset()
+        c = restart_config()
+        c['plans'][0].update(time='01:30', weekdays=[0])
+        first = dt.datetime(2026, 11, 1, 1, 30, fold=0).timestamp()
+        second = dt.datetime(2026, 11, 1, 1, 30, fold=1).timestamp()
+        self.assertIsNotNone(wake.due_event(c, first))
+        self.assertIsNone(wake.due_event(c, second))
+
+
 class EmbeddedTests(unittest.TestCase):
     def test_signed_shell_contains_same_runtime_and_validates_stdin(self):
         subprocess.run(['node', 'scripts/embed-wake.mjs', '--check'], cwd=ROOT, check=True)
         result = subprocess.run(['/bin/bash', str(ROOT / 'packages/server/assets/fnos-shutdown-executor.sh'), '--wake-validate'], input=json.dumps(config()), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), wake.validate(config()))
+        result = subprocess.run(['/bin/bash', str(ROOT / 'packages/server/assets/fnos-shutdown-executor.sh'), '--restart-validate'], input=json.dumps(restart_config()), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), wake.validate_restart(restart_config()))
 
     def test_rejects_extra_arguments(self):
-        result = subprocess.run(['/bin/bash', str(ROOT / 'packages/server/assets/fnos-shutdown-executor.sh'), '--wake-tick', '/tmp/evil'], capture_output=True)
-        self.assertEqual(result.returncode, 3)
+        for argument in ('--wake-tick', '--restart-tick'):
+            result = subprocess.run(['/bin/bash', str(ROOT / 'packages/server/assets/fnos-shutdown-executor.sh'), argument, '/tmp/evil'], capture_output=True)
+            self.assertEqual(result.returncode, 3)
 
 
 if __name__ == '__main__': unittest.main()

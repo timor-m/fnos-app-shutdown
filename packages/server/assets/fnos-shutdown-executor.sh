@@ -1,7 +1,7 @@
 #!/bin/bash
 # fnos-shutdown-executor.sh — fnOS「智能关机」root 执行器
 #
-# 实现依据：fnos-app-shutdown 执行器 ↔ 应用 协作契约 v0.14
+# 实现依据：fnos-app-shutdown 执行器 ↔ 应用 协作契约 v0.15
 #   §3.0–§3.4 文件接口 / §4.1–§4.6 行为规约 / §6 错误处理矩阵
 #
 # 测试钩子（未列入契约，仅供本机开发联调；默认值与契约 §3.0 一致）：
@@ -15,7 +15,7 @@
 
 set -u
 
-SCRIPT_VERSION="1.2.1"
+SCRIPT_VERSION="1.3.0"
 
 DATA_DIR="${FNOS_SHUTDOWN_DATA_DIR:-}"
 EXEC_DIR=""
@@ -24,11 +24,14 @@ SKIP_FILE=""
 STATUS_FILE=""
 LOG_SESSION_ID=""
 LOG_SESSION_STARTED=0
+LAST_BUSY_CHECK=""
+LAST_BUSY_DETAIL=""
 LOCK_FILE="${FNOS_SHUTDOWN_LOCK_FILE:-/run/fnos-shutdown.lock}"
 PRIVILEGED_DATA_DIR_FILE="/etc/fnos-shutdown-data-dir"
 INSTALLED_EXECUTOR="/usr/local/sbin/fnos-shutdown-executor.sh"
 SUDOERS_FILE="/etc/sudoers.d/fnos-shutdown-dry-run"
 CRON_FILE="/etc/cron.d/fnos-shutdown"
+RESTART_CRON_FILE="/etc/cron.d/fnos-shutdown-restart"
 APP_USER="fnos-app-shutdown"
 
 # §3.6 签名自更新：cron root 触发时对比包内脚本版本，验签通过才原子替换自身。
@@ -971,16 +974,18 @@ check_host_online() {
 }
 
 check_calendar_rules() {
-    local w d x
+    local w d x weekday
+    local names=(周日 周一 周二 周三 周四 周五 周六)
     if [ -z "$CFG_CAL_WEEKDAYS" ] && [ -z "$CFG_CAL_DATES" ]; then
         R_DETAIL="skip_weekdays/skip_dates 均为空数组，无跳过规则，视为通过"
         return 0
     fi
     w=$(date +%w)   # 0=周日
+    weekday=${names[$w]}
     d=$(date +%m-%d)
     for x in $CFG_CAL_WEEKDAYS; do
         if [ "$x" = "$w" ]; then
-            R_DETAIL="今天周$w 命中 skip_weekdays=[$CFG_CAL_WEEKDAYS]，今日跳过"
+            R_DETAIL="今天$weekday 命中 skip_weekdays=[$CFG_CAL_WEEKDAYS]，今日跳过"
             R_STATUS=BUSY; return 1
         fi
     done
@@ -990,7 +995,7 @@ check_calendar_rules() {
             R_STATUS=BUSY; return 1
         fi
     done
-    R_DETAIL="今天 周$w $d 不在跳过列表（skip_weekdays=[${CFG_CAL_WEEKDAYS}] skip_dates=[${CFG_CAL_DATES}]）"
+    R_DETAIL="今天$weekday $d 不在跳过列表（skip_weekdays=[${CFG_CAL_WEEKDAYS}] skip_dates=[${CFG_CAL_DATES}]）"
     return 0
 }
 
@@ -1003,7 +1008,8 @@ run_all_checks() {
             if [ "$R_STATUS" = FAIL ]; then
                 log_warn "检查测量失败（fail-safe 视为不通过）: $c — $R_DETAIL"
             else
-                log_info "检查未通过: $c — $R_DETAIL"
+                LAST_BUSY_CHECK="$c"
+                LAST_BUSY_DETAIL="$R_DETAIL"
             fi
             return 1
         fi
@@ -1067,6 +1073,7 @@ usage() {
       fnos-shutdown-executor.sh --verify-installation
       fnos-shutdown-executor.sh --uninstall
       fnos-shutdown-executor.sh --wake-inspect|--wake-validate|--wake-tick|--wake-prepare|--wake-clear
+      fnos-shutdown-executor.sh --restart-inspect|--restart-validate|--restart-tick
   （无参数）  主流程：root 由 cron 触发，持锁后按 config.json 窗口与检查项决定关机
   --version   输出 SCRIPT_VERSION 并退出（零副作用，任意用户）
   --dry-run   逐项打印十五项检查结果与实测值（不取锁、不写文件、绝不关机）
@@ -1137,6 +1144,26 @@ migrate_privileged_permissions() (
     mv -f -- "$temp" "$SUDOERS_FILE"
 )
 
+# The installed, signature-verified root executor may add only its exact restart cron.
+# Existing custom or symbolic-link files are never overwritten.
+ensure_restart_service() (
+    [ "$(id -u)" = 0 ] && [ "$0" -ef "$INSTALLED_EXECUTOR" ] || exit 0
+    local expected current temp
+    expected="* * * * * root $INSTALLED_EXECUTOR --restart-tick"
+    if [ -e "$RESTART_CRON_FILE" ] || [ -L "$RESTART_CRON_FILE" ]; then
+        [ ! -L "$RESTART_CRON_FILE" ] || exit 1
+        current=$(cat "$RESTART_CRON_FILE" 2>/dev/null) || exit 1
+        [ "$current" = "$expected" ]
+        return
+    fi
+    temp=$(mktemp /etc/cron.d/.fnos-restart.XXXXXX) || exit 1
+    trap 'rm -f -- "$temp"' EXIT
+    printf '%s\n' "$expected" > "$temp" || exit 1
+    chown 0:0 "$temp" && chmod 644 "$temp" || exit 1
+    sync -f "$temp" 2>/dev/null || sync "$temp" 2>/dev/null || sync
+    mv -f -- "$temp" "$RESTART_CRON_FILE"
+)
+
 install_executor() {
     local data_dir=$1 tmp_dir ping_bin rc=0
     require_root "--install" || return 1
@@ -1187,6 +1214,7 @@ install_executor() {
     rmdir "$tmp_dir" 2>/dev/null || true
     [ "$rc" -eq 0 ] || return "$rc"
     install_wake_service "$data_dir" || return 1
+    install_restart_service || return 1
     printf '安装并验证成功（SCRIPT_VERSION=%s，DATA_DIR=%s）\n' "$SCRIPT_VERSION" "$data_dir"
 }
 
@@ -1229,6 +1257,9 @@ verify_installation() {
     [ -f /etc/cron.d/fnos-shutdown-wake ] && systemctl is-active --quiet fnos-shutdown-wake.service || {
         printf '开机计划服务尚未部署，请重新运行部署命令\n' >&2; return 1;
     }
+    [ -f "$RESTART_CRON_FILE" ] && [ "$(cat "$RESTART_CRON_FILE")" = "* * * * * root $INSTALLED_EXECUTOR --restart-tick" ] || {
+        printf '定时重启服务尚未部署，请重新运行部署命令\n' >&2; return 1;
+    }
     printf '部署验证通过（SCRIPT_VERSION=%s，DATA_DIR=%s）\n' "$SCRIPT_VERSION" "$data_dir"
 }
 
@@ -1244,7 +1275,7 @@ uninstall_executor() {
         rm -f /etc/systemd/system/fnos-shutdown-wake.service
         systemctl daemon-reload || return 1
     fi
-    rm -f "$CRON_FILE" "$PRIVILEGED_DATA_DIR_FILE" "$SUDOERS_FILE" "$INSTALLED_EXECUTOR"
+    rm -f "$CRON_FILE" "$RESTART_CRON_FILE" "$PRIVILEGED_DATA_DIR_FILE" "$SUDOERS_FILE" "$INSTALLED_EXECUTOR"
     printf '执行器、cron、数据目录锚点和受限 sudoers 规则已移除；ping capability 保留\n'
 }
 
@@ -1389,10 +1420,11 @@ main() {
     # traversable by the app user so the app can read status.json/logs even when
     # cron inherits a restrictive umask or the directory came from an older run.
     chmod 755 "$EXEC_DIR" 2>/dev/null || true
-    # 懒写分隔行：正常快速退出无日志，异常、清理和监控仍按次分组。
+    # 懒写分隔行：正常触发与轮询不写日志，异常、清理和实际终态按次分组。
     LOG_SESSION_ID="$(now_iso)-$$"
 
     migrate_privileged_permissions || log_warn "受限清理权限自动升级失败，可在部署页手动修复"
+    ensure_restart_service || log_warn "定时重启 cron 自动补齐失败；已有自定义文件不会被覆盖"
     prune_logs
 
     read_config
@@ -1409,7 +1441,6 @@ main() {
         exit 0
     fi
 
-    log_info "进入监控循环：max_checks=$CFG_MAX_CHECKS interval=${CFG_INTERVAL}s"
     write_status monitoring true
 
     local round=0
@@ -1453,7 +1484,11 @@ main() {
         sleep "$CFG_INTERVAL"
     done
 
-    log_info "[result=max_rounds_reached] 达到 max_checks=$CFG_MAX_CHECKS 未关机，退出"
+    if [ -n "$LAST_BUSY_CHECK" ]; then
+        log_info "[result=max_rounds_reached] 达到 max_checks=$CFG_MAX_CHECKS 未关机；最后阻断: $LAST_BUSY_CHECK — $LAST_BUSY_DETAIL"
+    else
+        log_info "[result=max_rounds_reached] 达到 max_checks=$CFG_MAX_CHECKS 未关机，退出"
+    fi
     write_status max_rounds_reached false
     exit 0
 }
@@ -1479,8 +1514,10 @@ import time
 VERSION = "1.1.0"
 LIMIT = 65536
 STATE = Path('/var/lib/fnos-shutdown-wake/status.json')
+RESTART_STATE = Path('/var/lib/fnos-shutdown-restart/status.json')
 ANCHOR = Path('/etc/fnos-shutdown-data-dir')
 DEFAULT = dict(version=1, enabled=False, device='auto', alarm_policy='preserve', plans=[])
+RESTART_DEFAULT = dict(version=1, enabled=False, plans=[])
 
 
 def validate(value):
@@ -1493,8 +1530,14 @@ def validate(value):
     device = value.get('device')
     need(isinstance(device, str) and (device == 'auto' or re.fullmatch(r'rtc[0-9]{1,3}', device)), 'RTC 设备无效')
     need(value.get('alarm_policy') in ('preserve', 'replace'), '闹钟冲突策略无效')
-    plans = value.get('plans')
-    need(isinstance(plans, list) and len(plans) <= 64, '最多配置 64 个开机计划')
+    return dict(version=1, enabled=value['enabled'], device=device, alarm_policy=value['alarm_policy'], plans=validate_plans(value.get('plans'), '开机'))
+
+
+def validate_plans(plans, action):
+    def need(ok, message):
+        if not ok:
+            raise ValueError(message)
+    need(isinstance(plans, list) and len(plans) <= 64, '最多配置 64 个%s计划' % action)
     ids, slots, cleaned = set(), {}, []
     for p in plans:
         need(isinstance(p, dict), '计划必须为对象')
@@ -1503,7 +1546,7 @@ def validate(value):
         ids.add(ident)
         need(type(p.get('enabled')) is bool, '计划开关必须为布尔值')
         clock = p.get('time')
-        need(isinstance(clock, str) and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', clock), '请输入合法的开机时间')
+        need(isinstance(clock, str) and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', clock), '请输入合法的%s时间' % action)
         days = p.get('weekdays')
         need(isinstance(days, list) and 1 <= len(days) <= 7 and all(type(d) is int and 0 <= d <= 6 for d in days) and len(set(days)) == len(days), '请选择不重复的星期（0–6）')
         note = p.get('note', '')
@@ -1514,7 +1557,17 @@ def validate(value):
                 need(slot not in slots, '启用计划在同一星期和时间重复，请调整或停用其中一条')
                 slots[slot] = ident
         cleaned.append(dict(id=ident, enabled=p['enabled'], time=clock, weekdays=sorted(days), note=note))
-    return dict(version=1, enabled=value['enabled'], device=device, alarm_policy=value['alarm_policy'], plans=cleaned)
+    return cleaned
+
+
+def validate_restart(value):
+    if not isinstance(value, dict):
+        raise ValueError('重启配置必须为对象')
+    if type(value.get('version')) is not int or value['version'] != 1:
+        raise ValueError('不支持的重启配置版本')
+    if type(value.get('enabled')) is not bool:
+        raise ValueError('总开关必须为布尔值')
+    return dict(version=1, enabled=value['enabled'], plans=validate_plans(value.get('plans'), '重启'))
 
 
 def events(config, now=None, days=7):
@@ -1540,6 +1593,19 @@ def events(config, now=None, days=7):
     return sorted(result, key=lambda item: (item['timestamp'], item['id']))
 
 
+def due_event(config, now=None):
+    now = time.time() if now is None else now
+    local = dt.datetime.fromtimestamp(now)
+    if local.fold:
+        return None
+    weekday = (local.weekday() + 1) % 7
+    clock = local.strftime('%H:%M')
+    for plan in config['plans']:
+        if plan['enabled'] and plan['time'] == clock and weekday in plan['weekdays']:
+            return dict(id=plan['id'], note=plan['note'], timestamp=int(now), at=local.astimezone().isoformat(), slot=local.strftime('%Y-%m-%dT%H:%M'))
+    return None
+
+
 def read_json(path, default=None):
     try:
         fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -1557,7 +1623,7 @@ def read_json(path, default=None):
 
 
 def atomic_json(path, value):
-    fd, name = tempfile.mkstemp(prefix='.wake-', dir=str(path.parent))
+    fd, name = tempfile.mkstemp(prefix='.power-', dir=str(path.parent))
     try:
         with os.fdopen(fd, 'w') as handle:
             json.dump(value, handle, ensure_ascii=False)
@@ -1721,6 +1787,70 @@ class Scheduler:
             raise ValueError('距离开机时间不足 2 分钟，本次自动关机已阻止，请稍后重试')
 
 
+class RestartScheduler:
+    def __init__(self, state_path=RESTART_STATE):
+        self.path = state_path
+        self.state = read_json(state_path, {})
+        if not isinstance(self.state, dict):
+            raise ValueError('重启执行器状态损坏；请检查 root 状态文件')
+
+    def save(self):
+        self.state['version'] = VERSION
+        self.state['checked_at'] = dt.datetime.now().astimezone().isoformat()
+        atomic_json(self.path, self.state)
+
+    def log(self, data_dir, message, now=None):
+        directory = data_dir / 'executor'
+        meta = directory.lstat()
+        if not stat.S_ISDIR(meta.st_mode):
+            raise ValueError('日志目录无效')
+        now = dt.datetime.fromtimestamp(now).astimezone() if now is not None else dt.datetime.now().astimezone()
+        path = directory / (now.strftime('%Y-%m') + '.log')
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+        fd = os.open(str(path), flags, 0o644)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError('日志必须为普通文件')
+            os.write(fd, ('[%s] %s\n' % (now.strftime('%Y-%m-%d %H:%M:%S'), message)).encode())
+        finally:
+            os.close(fd)
+
+    def tick(self, config, data_dir, now=None, action=None):
+        now = time.time() if now is None else now
+        action = action or (lambda: os.execv('/sbin/reboot', ['/sbin/reboot']))
+        future = events(config, now, days=14)
+        active = config['enabled'] and any(p['enabled'] for p in config['plans'])
+        self.state.update(applied_config=config, next_restart=future[0]['timestamp'] if active and future else None, error=None)
+        if not active:
+            self.state['result'] = 'disabled'
+            self.save()
+            return None
+        due = due_event(config, now)
+        if not due:
+            self.state['result'] = 'armed'
+            self.save()
+            return None
+        if self.state.get('last_slot') == due['slot']:
+            self.save()
+            return None
+        self.state.update(result='restart', last_slot=due['slot'], last_run=due)
+        self.save()
+        try:
+            self.log(data_dir, '=== 定时重启（source=restart，run=%s-%s）===' % (due['at'], os.getpid()), now)
+            self.log(data_dir, '[source=restart] 计划到点：%s%s' % (due['at'], ' · ' + due['note'] if due['note'] else ''), now)
+            self.log(data_dir, '[result=restart] 已发起定时重启', now)
+            action()
+        except Exception as exc:
+            self.state.update(result='error', error=str(exc))
+            self.save()
+            try:
+                self.log(data_dir, '[result=error] 定时重启执行失败：%s' % exc, now)
+            except Exception:
+                pass
+            raise
+        return due
+
+
 def anchored_data():
     meta = ANCHOR.lstat()
     if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_gid != 0 or stat.S_IMODE(meta.st_mode) != 0o600:
@@ -1748,13 +1878,62 @@ def inspect(config):
                 installed=Path('/etc/cron.d/fnos-shutdown-wake').is_file() and Path('/etc/systemd/system/fnos-shutdown-wake.service').is_file())
 
 
+def restart_inspect(config):
+    state, status_error = None, None
+    try:
+        state = read_json(RESTART_STATE, {})
+    except (OSError, ValueError) as exc:
+        status_error = str(exc)
+    now = time.time()
+    future = events(config, now, days=14)
+    end = (dt.datetime.fromtimestamp(now) + dt.timedelta(days=7)).timestamp()
+    return dict(config=config, preview=[e for e in future if e['timestamp'] < end], next_restart=future[0] if future else None,
+                state=state, status_error=status_error, timezone=dt.datetime.now().astimezone().tzname(),
+                server_time=dt.datetime.now().astimezone().isoformat(),
+                installed=Path('/etc/cron.d/fnos-shutdown-restart').is_file())
+
+
+def restart_tick():
+    if os.geteuid() != 0:
+        raise ValueError('非法调用或没有 root 权限')
+    import signal
+    def timeout(_signum, _frame):
+        raise TimeoutError('等待定时重启锁超时')
+    signal.signal(signal.SIGALRM, timeout)
+    fd = os.open('/run/fnos-shutdown-restart.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as lock:
+        signal.alarm(15)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        signal.alarm(0)
+        RESTART_STATE.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        meta = RESTART_STATE.parent.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise ValueError('重启状态目录必须为 root 所有且不可被其他用户写入')
+        scheduler = RestartScheduler()
+        try:
+            data_dir = anchored_data()
+            if not data_dir.is_dir():
+                raise ValueError('应用数据目录不存在，本次定时重启已跳过')
+            config = validate_restart(read_json(data_dir / 'restart.json', RESTART_DEFAULT.copy()))
+            scheduler.tick(config, data_dir)
+        except Exception as exc:
+            scheduler.state.update(result='error', error=str(exc))
+            scheduler.save()
+            raise
+
+
 def main(mode):
-    if mode in ('inspect', 'validate'):
+    if mode in ('inspect', 'validate', 'restart-inspect', 'restart-validate'):
         raw = sys.stdin.buffer.read(LIMIT + 1)
         if len(raw) > LIMIT:
             raise ValueError('配置超过 64 KiB')
-        config = validate(json.loads(raw))
-        print(json.dumps(inspect(config) if mode == 'inspect' else config, ensure_ascii=False))
+        restart = mode.startswith('restart-')
+        config = validate_restart(json.loads(raw)) if restart else validate(json.loads(raw))
+        result = restart_inspect(config) if mode == 'restart-inspect' else inspect(config) if mode == 'inspect' else config
+        print(json.dumps(result, ensure_ascii=False))
+        return
+    if mode == 'restart-tick':
+        restart_tick()
         return
     if mode not in ('tick', 'prepare', 'clear', 'resume') or os.geteuid() != 0:
         raise ValueError('非法调用或没有 root 权限')
@@ -1839,6 +2018,15 @@ EOF
     wake_runtime tick || printf '开机计划尚未应用，请在开机计划页检查检测结果\n' >&2
 }
 
+install_restart_service() {
+    local cron_tmp
+    cron_tmp=$(mktemp /etc/cron.d/.fnos-restart.XXXXXX) || return 1
+    printf '* * * * * root %s --restart-tick\n' "$INSTALLED_EXECUTOR" > "$cron_tmp" || { rm -f "$cron_tmp"; return 1; }
+    chmod 644 "$cron_tmp" || { rm -f "$cron_tmp"; return 1; }
+    mv -f "$cron_tmp" "$RESTART_CRON_FILE" || { rm -f "$cron_tmp"; return 1; }
+    wake_runtime restart-tick || printf '定时重启尚未应用，请在定时重启页检查执行状态\n' >&2
+}
+
 # ================================================================
 # 命令行（§4.1）
 # ================================================================
@@ -1847,6 +2035,9 @@ case "${1:-}" in
     --wake-inspect|--wake-validate|--wake-tick|--wake-prepare|--wake-clear)
         [ "$#" -eq 1 ] || { usage; exit 3; }
         wake_runtime "${1#--wake-}" ;;
+    --restart-inspect|--restart-validate|--restart-tick)
+        [ "$#" -eq 1 ] || { usage; exit 3; }
+        wake_runtime "restart-${1#--restart-}" ;;
     "")
         [ "$#" -eq 0 ] || { usage; exit 3; }
         main ;;
