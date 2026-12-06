@@ -1,9 +1,0 @@
-{
-  "reviewed": 15,
-  "logoAndFontConsistent": true,
-  "noTextClippingOrOverlap": true,
-  "sourceScreenshotsUncropped": true,
-  "tabletIndependentLayout": true,
-  "sourceData": "fictional demonstration data",
-  "ablation": "Removed unused note field and note layout branch. Retained one headline, one support sentence, thin frame, light shadow and a single background arc. No extra badges, repeated slogans or fabricated UI."
-}
