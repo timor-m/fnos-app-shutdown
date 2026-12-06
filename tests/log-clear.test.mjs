@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, unlink, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, unlink, symlink, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -86,4 +86,35 @@ test('clear API requires same origin and login, validates filters and returns fu
     const result=await send({action:'clear',filter,snapshot:preview.snapshot});assert.equal(result.status,200);assert.equal((await result.json()).data.deleted,3);assert.equal(await readFile(file,'utf8'),'');
     process.env.NODE_ENV='production';assert.equal((await send({action:'preview',filter})).status,401);
   } finally {await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});}
+});
+
+
+test('production clear reports authorization, old executor and directory failures without exposing stderr', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'work/clear-production-'));
+  const saved = {PATH: process.env.PATH, STORAGE_DIR: process.env.STORAGE_DIR, NODE_ENV: process.env.NODE_ENV};
+  try {
+    await mkdir(join(dir, 'executor'));await mkdir(join(dir, 'bin'));
+    process.env.STORAGE_DIR = dir;process.env.NODE_ENV = 'production';process.env.PATH = join(dir, 'bin') + ':' + saved.PATH;
+    const file = join(dir, 'executor/2026-12.log');
+    const raw = run('2026-12-01', 'production', 'max_rounds_reached').join('\n') + '\n';
+    await writeFile(file, raw);
+    const snapshot = (await planLogClear(filter)).snapshot;
+    for (const [stderr, code, message, status] of [
+      ['sudo: a password is required', 1, '日志清理授权不可用', 503],
+      ['用法: fnos-shutdown-executor.sh --install <数据目录>', 3, '已部署执行器不支持日志清理', 503],
+      ['日志目录权限异常，未清理', 1, '日志目录权限异常', 503],
+      ['缺少 /etc/fnos-shutdown-data-dir', 1, '执行器数据目录配置异常', 503],
+      ['private diagnostic', 1, '日志清理失败', 503],
+      ['private diagnostic', 4, '日志已变化', 409],
+      ['private diagnostic', 2, '执行器正在运行', 409],
+    ]) {
+      await writeFile(join(dir, 'bin/sudo'), `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${stderr}' >&2\nexit ${code}\n`);
+      await chmod(join(dir, 'bin/sudo'), 0o755);
+      await assert.rejects(clearLogSelection(filter, snapshot), error => error.statusCode === status && error.message.includes(message) && !error.message.includes('private diagnostic'));
+      assert.equal(await readFile(file, 'utf8'), raw);
+    }
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await rm(dir, {recursive: true, force: true});
+  }
 });

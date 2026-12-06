@@ -1107,11 +1107,21 @@ validate_install_data_dir() {
     esac
 }
 
+# Older installations may have an app-owned executor directory. Repair only the
+# directory itself; never follow a symlink or recursively change its contents.
+prepare_exec_dir() {
+    [ ! -L "$EXEC_DIR" ] || return 1
+    mkdir -p -- "$EXEC_DIR" || return 1
+    if [ "$(id -u)" = 0 ]; then
+        chown -h 0:0 "$EXEC_DIR" || return 1
+    fi
+    chmod 755 "$EXEC_DIR"
+}
+
 register_deployment() {
     DATA_DIR=$1
     init_data_paths || return 1
-    mkdir -p "$EXEC_DIR" || return 1
-    chmod 755 "$EXEC_DIR" 2>/dev/null || true
+    prepare_exec_dir || return 1
     local preserved
     preserved=$(prev_action)
     write_status "${preserved:-out_of_window}" false || return 1
@@ -1306,7 +1316,7 @@ privileged_clear_logs() (
     init_data_paths || exit 1
     exec 9>/run/fnos-shutdown.lock || exit 2
     flock -n 9 || { printf '执行器正在运行，请稍后重试\n' >&2; exit 2; }
-    [ ! -L "$EXEC_DIR" ] && cd -- "$EXEC_DIR" || exit 1
+    prepare_exec_dir && cd -- "$EXEC_DIR" || exit 1
     [ "$(stat -c '%u:%g:%a' .)" = '0:0:755' ] || { printf '日志目录权限异常，未清理\n' >&2; exit 1; }
     umask 077
     local temp month snapshot actual file
@@ -1377,8 +1387,7 @@ verify() {
     if ! init_data_paths; then
         exit 1
     fi
-    mkdir -p "$EXEC_DIR" || exit 1
-    chmod 755 "$EXEC_DIR" 2>/dev/null || true
+    prepare_exec_dir || exit 1
     local preserved
     preserved=$(prev_action)
     write_status "${preserved:-out_of_window}" false || exit 1
@@ -1415,11 +1424,7 @@ main() {
     self_update "$@"
     # DATA_DIR 不允许猜测。旧 cron 未传变量时先完成自更新，再 fail-safe 退出，等待用户重跑部署命令。
     init_data_paths || exit 0
-    mkdir -p "$EXEC_DIR"
-    # The directory is created by the root cron process on first run.  Make it
-    # traversable by the app user so the app can read status.json/logs even when
-    # cron inherits a restrictive umask or the directory came from an older run.
-    chmod 755 "$EXEC_DIR" 2>/dev/null || true
+    prepare_exec_dir || exit 1
     # 懒写分隔行：正常触发与轮询不写日志，异常、清理和实际终态按次分组。
     LOG_SESSION_ID="$(now_iso)-$$"
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, writeFile, chmod, stat, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, chmod, chown, stat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,6 +14,9 @@ test('Linux root upgrade installs exact sudo permission and clears only confirme
   const invoke=(cmd,args,input)=>spawnSync(cmd,args,{encoding:'utf8',input});
   const setup=invoke('useradd',['--system','fnos-app-shutdown']);assert.equal(setup.status,0,setup.stderr);
   await mkdir(join(dir,'executor'));await chmod(join(dir,'executor'),0o755);
+  const uid=Number(invoke('id',['-u','fnos-app-shutdown']).stdout.trim());
+  const gid=Number(invoke('id',['-g','fnos-app-shutdown']).stdout.trim());
+  await chown(join(dir,'executor'),uid,gid);
   const file=join(dir,'executor/2026-12.log'),raw='first\nsecond\nthird\n';await writeFile(file,raw);await chmod(file,0o644);
   await writeFile(anchor,dir+'\n');await chmod(anchor,0o600);
   const source=(await readFile(new URL('../packages/server/assets/fnos-shutdown-executor.sh',import.meta.url),'utf8')).split('case "${1:-}" in')[0];
@@ -32,6 +35,7 @@ test('Linux root upgrade installs exact sudo permission and clears only confirme
     const stale=clear([],`2026-12\n${'0'.repeat(64)}\n2\n`);assert.equal(stale.status,4,stale.stderr);assert.equal(await readFile(file,'utf8'),raw);
     const blocked=invoke('flock',['/run/fnos-shutdown.lock','runuser','-u','fnos-app-shutdown','--','sudo','-n',script,'--clear-logs'],plan);assert.equal(blocked.status,2,blocked.stderr);
     const deleted=clear();assert.equal(deleted.status,0,deleted.stderr);assert.equal(await readFile(file,'utf8'),'first\nthird\n');
-    const metadata=await stat(file);assert.equal(metadata.uid,0);assert.equal(metadata.gid,0);assert.equal(metadata.mode & 0o777,0o644);
+    const metadata=await stat(file);const directoryMetadata=await stat(join(dir,'executor'));assert.equal(directoryMetadata.uid,0);assert.equal(directoryMetadata.gid,0);assert.equal(directoryMetadata.mode & 0o777,0o755);
+    assert.equal(metadata.uid,0);assert.equal(metadata.gid,0);assert.equal(metadata.mode & 0o777,0o644);
   } finally {await rm(policy,{force:true});await rm(script,{force:true});await rm(dir,{recursive:true,force:true});}
 });

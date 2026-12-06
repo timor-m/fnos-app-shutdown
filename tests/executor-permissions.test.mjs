@@ -67,3 +67,26 @@ ensure_restart_service
     assert.equal(run(untrusted).status,0);await assert.rejects(stat(cron),/ENOENT/);
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('root repairs an existing app directory without recursing or following symlinks', async () => {
+  const dir=await mkdtemp(join(process.cwd(),'work/exec-owner-'));
+  const execDir=join(dir,'executor'),outside=join(dir,'outside'),script=join(dir,'harness.sh');
+  await mkdir(execDir);await chmod(execDir,0o700);await writeFile(join(execDir,'status.json'),'unchanged');await mkdir(outside);
+  const harness=source+`
+EXEC_DIR="$TEST_DIR/executor"
+id() { printf '0'; }
+chown() { printf '%s\\n' "$*" >> "$TEST_DIR/ownership"; [ "$TEST_CHOWN_FAIL" != 1 ]; }
+prepare_exec_dir
+`;
+  await writeFile(script,harness);
+  const run=(fail='0')=>spawnSync('bash',[script],{encoding:'utf8',env:{...process.env,TEST_DIR:dir,TEST_CHOWN_FAIL:fail}});
+  try {
+    assert.equal(run().status,0);assert.equal((await stat(execDir)).mode & 0o777,0o755);
+    assert.equal(await readFile(join(dir,'ownership'),'utf8'),`-h 0:0 ${execDir}\n`);
+    assert.equal(await readFile(join(execDir,'status.json'),'utf8'),'unchanged');
+    await chmod(execDir,0o700);assert.equal(run('1').status,1);assert.equal((await stat(execDir)).mode & 0o777,0o700);
+    await rm(execDir,{recursive:true});await symlink(outside,execDir);await unlink(join(dir,'ownership'));
+    assert.equal(run().status,1);await assert.rejects(stat(join(dir,'ownership')),/ENOENT/);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});

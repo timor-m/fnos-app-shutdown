@@ -22,6 +22,16 @@ export async function planLogClear(filter: LogFilter) {
   return { file, raw, lines, indices, snapshot };
 }
 
+function clearFailure(code: number | null, error: string) {
+  if (code === 4 || code === 2) return createError({ statusCode: 409, statusMessage: code === 4 ? "日志已变化，请重新预览并确认" : "执行器正在运行，请稍后重试" });
+  let message = "日志清理失败，请在部署页检查执行器并修复";
+  if (/sudo:/.test(error)) message = "日志清理授权不可用，请到部署页修复执行器权限";
+  else if (/日志目录权限异常/.test(error)) message = "日志目录权限异常，未清理；请检查部署目录的所有者和权限";
+  else if (/fnos-shutdown-data-dir/.test(error)) message = "执行器数据目录配置异常，请到部署页修复";
+  else if (/--install <|Usage:|用法[：:]/.test(error)) message = "已部署执行器不支持日志清理，请到部署页更新执行器";
+  return createError({ statusCode: 503, statusMessage: message });
+}
+
 let clearing = false;
 export async function clearLogSelection(filter: LogFilter, snapshot: string) {
   if (clearing) throw createError({ statusCode: 409, statusMessage: "正在清理日志，请稍后重试" });
@@ -48,8 +58,8 @@ export async function clearLogSelection(filter: LogFilter, snapshot: string) {
         let error = "";
         child.stderr.on("data", chunk => { if (error.length < 2048) error += chunk.toString(); });
         child.stdin.on("error", () => {});
-        child.on("error", () => reject(createError({ statusCode: 503, statusMessage: "日志清理入口暂不可用，请等待执行器自动升级；仍不可用时到部署页修复" })));
-        child.on("close", code => code === 0 ? resolve() : reject(createError({ statusCode: code === 4 || code === 2 ? 409 : 503, statusMessage: code === 4 || code === 2 ? error.trim() : "日志清理入口暂不可用，请等待执行器自动升级；仍不可用时到部署页修复" })));
+        child.on("error", () => reject(createError({ statusCode: 503, statusMessage: "无法启动日志清理命令，请检查 sudo 和执行器安装状态" })));
+        child.on("close", (code, signal) => code === 0 ? resolve() : reject(signal ? createError({ statusCode: 503, statusMessage: "日志清理超时或被中断，请重新预览后重试" }) : clearFailure(code, error)));
         child.stdin.end(input);
       });
     }
