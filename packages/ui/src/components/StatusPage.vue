@@ -175,7 +175,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
       <header class="panel-header"><h2 class="panel-title"><Activity :size="18" /> 运行概览</h2><span>每 30 秒自动刷新</span></header>
       <button v-if="nextAction" class="next-power" type="button" @click="nextAction.section === 'shutdown' ? emit('open-shutdown') : nextAction.section === 'restart' ? emit('open-restart') : emit('open-wake')">
         <span class="next-power-icon"><Clock :size="19" /></span>
-        <span class="next-power-content"><span class="next-power-meta">下一次电源安排<small>{{ nextActionCountdown }}</small></span><strong>{{ fmt(nextAction.at) }} · {{ nextAction.title }}</strong><small>{{ nextAction.detail }}</small></span>
+        <span class="next-power-content"><span class="next-power-meta">下一次电源安排<small>{{ nextActionCountdown }}</small></span><small class="next-power-time">{{ fmt(nextAction.at) }}</small><span class="next-power-title">{{ nextAction.title }}</span><small>{{ nextAction.detail }}</small></span>
         <ChevronRight class="next-power-arrow" :size="18" />
       </button>
       <div v-else class="next-power next-power-empty"><span class="next-power-icon"><Clock :size="19" /></span><span class="next-power-content"><span class="next-power-meta">下一次电源安排</span><strong>暂无未来安排</strong><small>可在电源页启用关机、重启或开机计划。</small></span></div>
@@ -223,8 +223,10 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .next-power-content { display: grid; flex: 1; gap: 4px; min-width: 0; }
 .next-power-meta { display: flex; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: 12px; }
 .next-power-meta small { color: var(--brand-text); font-weight: 500; }
+.next-power-time { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .next-power-content > small { color: var(--text-2); font-size: 12px; }
-.next-power strong { color: var(--text-1); font-size: 17px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.next-power strong { color: var(--text-1); font-size: 17px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.next-power-title { color: var(--text-1); font-size: 17px; font-weight: 600; line-height: 1.35; }
 .next-power-arrow { flex-shrink: 0; color: var(--text-3); }
 .next-power-empty { cursor: default; }
 .next-power-empty:hover { border-color: color-mix(in srgb, var(--brand) 24%, var(--border)); background: color-mix(in srgb, var(--brand) 5%, var(--bg-card)); }
@@ -244,7 +246,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 @media (max-width: 760px) {
   .power-overview-grid { grid-template-columns: 1fr; gap: 6px; }
   .power-overview-grid button { align-items: center; padding: 10px; }
-  .next-power strong { font-size: 16px; }
+  .next-power strong, .next-power-title { font-size: 16px; }
   .overview-status-line { grid-template-columns: 18px 64px minmax(0, 1fr); }
   .overview-status-line small { grid-column: 3; }
   .skip-overview { grid-template-columns: 18px 64px minmax(0, 1fr) auto; }

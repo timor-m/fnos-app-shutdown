@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
     </div>
   </header>
 
-  <main class="shell">
+  <main class="shell" :class="`shell-${activeTab}`">
     <StatusPage v-if="activeTab === 'status'" @open-deploy="openMore('deploy')" @open-shutdown="openPower('shutdown')" @open-restart="openPower('restart')" @open-wake="openPower('wake')" />
     <PowerPage v-if="powerVisited" v-show="activeTab === 'power'" :active="activeTab === 'power'" :active-section="activePower" @update:section="openPower($event)" @open-deploy="openMore('deploy')" />
     <LogsPage v-if="activeTab === 'logs'" />

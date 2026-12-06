@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light;
+  --topbar-height: 62px;
 
   /* 背景层级 */
   --bg-page: #f3f5f9;
@@ -135,8 +136,9 @@ mark {
 .shell {
   width: min(1440px, calc(100% - 20px));
   margin: 0 auto;
-  padding: 18px 0 56px;
+  padding: 10px 0 20px;
 }
+
 
 /* ---------- 吸顶栏：logo + Tab + 主题切换，滚动时固定 ---------- */
 
@@ -311,13 +313,21 @@ mark {
 /* ---------- 通用面板 ---------- */
 
 .panel {
-  margin-top: 14px;
+  margin-top: 0;
   border-radius: var(--r-lg);
   padding: 18px 20px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.panel + .panel {
+  margin-top: 14px;
+}
+
+.status-banner + .panel {
+  margin-top: 14px;
 }
 
 .panel:hover {
@@ -772,15 +782,22 @@ mark {
 }
 
 /* 日志面板：比通用面板更紧凑，把横向空间让给日志内容 */
+.shell-logs { padding-top: 0; }
 .log-panel {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-height) - 22px);
+  min-height: 0;
+  overflow: hidden;
   padding: 12px 10px;
 }
 
 .log-view {
+  flex: 1;
   margin: 0;
   padding: 0;
-  min-height: 320px;
-  max-height: 60vh;
+  min-height: 0;
+  max-height: none;
   overflow: auto;
   border-radius: var(--r-md);
   background: var(--code-bg);
@@ -1704,7 +1721,8 @@ select.input {
 
 /* Shared compact control scale for narrow screens and touch devices. */
 @media (max-width: 760px), (pointer: coarse) {
-  .panel { min-width: 0; margin-top: 10px; padding: 10px; border-radius: 10px; }
+  .panel { min-width: 0; padding: 10px; border-radius: 10px; }
+  .panel + .panel { margin-top: 10px; }
   .panel-header { gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
   .panel-header h2, .panel-title { font-size: 14px; }
   .panel-title { gap: 6px; }
@@ -1861,7 +1879,6 @@ select.input {
 /* ---------- 分组导航与更多页 ---------- */
 .mobile-tabs { display: none; }
 .power-page { display: grid; gap: 8px; min-width: 0; }
-.power-page .settings-page > .panel:first-child,
 .power-page > .feedback,
 .power-page > .wake-page > .feedback { margin-top: 0; }
 .power-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: min(520px, 100%); margin: 0 auto; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-inset); }
@@ -1883,6 +1900,7 @@ select.input {
 .more-detail-head > strong { font-size: 15px; }
 
 @media (max-width: 760px) {
+  :root { --topbar-height: 55px; }
   body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   .shell { padding-bottom: 20px; }
   .topbar-inner { flex-wrap: nowrap; padding-top: 8px; padding-bottom: 8px; }
@@ -2002,6 +2020,7 @@ select.input {
   .topbar-inner { width: calc(100% - 20px); }
   .power-tabs { background: var(--bg-page); backdrop-filter: none; }
   .check-card .check-head { min-height: 60px; }
+  .log-panel { height: calc(100dvh - var(--topbar-height) - 84px - env(safe-area-inset-bottom)); }
 }
 
 
