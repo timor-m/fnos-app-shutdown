@@ -28,19 +28,45 @@ QQ 群：`657153308`。欢迎扫码加入，交流使用经验、反馈问题和
 
 <img src="snapshots/qq.jpg" alt="FN 智能关机 QQ 群二维码，群号 657153308" width="360" />
 
-## 应用截图
+## 应用海报
 
-以下截图来自 iPhone SE 尺寸（375×667）高清预览：
+电脑、手机、平板各 5 张海报，统一存放在 `snapshots` 目录；[查看完整海报文档](docs/SCREENSHOTS.md)。
 
-| 状态 | 设置 |
+### 电脑
+
+![电脑运行状态海报](snapshots/pc/01-status.png)
+
+| 关机策略 | 开机计划 |
 | --- | --- |
-| ![状态页](snapshots/status.png) | ![设置页](snapshots/settings.png) |
+| ![电脑关机策略海报](snapshots/pc/02-settings.png) | ![电脑开机计划海报](snapshots/pc/03-wake.png) |
 
-| 日志 | 部署 |
+| 运行日志 | 逐项检测 |
 | --- | --- |
-| ![日志页](snapshots/logs.png) | ![部署页](snapshots/deploy.png) |
+| ![电脑运行日志海报](snapshots/pc/04-logs.png) | ![电脑逐项检测海报](snapshots/pc/05-checks.png) |
 
-![关于页](snapshots/about.png)
+### 手机
+
+![手机运行状态海报](snapshots/mobile/01-status.png)
+
+| 关机策略 | 开机计划 |
+| --- | --- |
+| ![手机关机策略海报](snapshots/mobile/02-settings.png) | ![手机开机计划海报](snapshots/mobile/03-wake.png) |
+
+| 运行日志 | 逐项检测 |
+| --- | --- |
+| ![手机运行日志海报](snapshots/mobile/04-logs.png) | ![手机逐项检测海报](snapshots/mobile/05-checks.png) |
+
+### 平板
+
+![平板运行状态海报](snapshots/tablet/01-status.png)
+
+| 关机策略 | 开机计划 |
+| --- | --- |
+| ![平板关机策略海报](snapshots/tablet/02-settings.png) | ![平板开机计划海报](snapshots/tablet/03-wake.png) |
+
+| 运行日志 | 逐项检测 |
+| --- | --- |
+| ![平板运行日志海报](snapshots/tablet/04-logs.png) | ![平板逐项检测海报](snapshots/tablet/05-checks.png) |
 
 ## 环境要求
 
@@ -166,11 +192,3 @@ dist/                     发布产物
 已完成旧版部署的设备，会在执行器下次验签运行时自动补齐每分钟运行的重启 cron，通常不超过 10 分钟，无需再次 SSH。自定义或异常 cron 文件不会被覆盖；首次安装仍需完成初始部署。
 
 本地免签与 GitHub Actions 正式签名的命令、产物命名及 Secrets 配置见 [FPK 签名说明](docs/FPK_SIGNING.md)。
-
-## 应用预览
-
-统一使用应用商店上架海报，电脑、手机、平板各 5 张。
-
-![应用海报](store-posters/platform-v2/pc/01-status.png)
-
-[查看全部三端海报](docs/SCREENSHOTS.md)
