@@ -166,7 +166,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 </script>
 
 <template>
-  <div v-if="loading" class="skeleton-block"><div class="skeleton" style="width: 32%"></div><div class="skeleton" style="width: 68%"></div><div class="skeleton" style="width: 54%"></div></div>
+  <div v-if="loading" class="skeleton-block"><div class="skeleton" style="width: 100%; height: 76px"></div><div class="skeleton" style="width: 68%"></div><div class="skeleton" style="width: 54%"></div></div>
   <div v-else-if="error" class="feedback error">{{ error }}<button class="btn small" type="button" @click="loadStatus()">重试</button></div>
   <template v-else-if="status">
     <div v-if="deployBanner" class="status-banner" :class="deployBanner.cls"><AlertTriangle :size="16" class="banner-icon" /><p>{{ deployBanner.text }}</p><button class="btn small" type="button" @click="emit('open-deploy')">前往部署向导</button></div>

@@ -369,7 +369,8 @@ class RestartTests(unittest.TestCase):
         due = dt.datetime(2026, 10, 26, 8, 0).timestamp()
         self.assertIsNone(self.scheduler.tick(restart_config(), self.root, before, action))
         action.assert_not_called()
-        event = self.scheduler.tick(restart_config(), self.root, due, action)
+        with patch.dict(os.environ, {'FNOS_SHUTDOWN_SCRIPT_VERSION': '9.9.9'}):
+            event = self.scheduler.tick(restart_config(), self.root, due, action)
         self.assertEqual(event['id'], 'weekly-restart')
         self.scheduler.tick(restart_config(), self.root, due + 20, action)
         self.assertEqual(action.call_count, 1)
@@ -377,7 +378,7 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(state['result'], 'restart')
         self.assertEqual(state['last_slot'], '2026-10-26T08:00')
         log = (self.root / 'executor' / '2026-10.log').read_text()
-        self.assertIn('source=restart', log)
+        self.assertIn('source=restart，v9.9.9', log)
         self.assertEqual(log.count('[result=restart]'), 1)
 
     def test_disabled_and_failed_actions_are_safe_and_visible(self):

@@ -248,6 +248,7 @@ interface LogRow {
   ts: string;
   /** 仅时分秒的短前缀（组头已含日期，明细行省空间）；无时间戳行为空串 */
   tsShort: string;
+  message: string;
   segs: LogSeg[];
   hit: boolean;
 }
@@ -269,7 +270,7 @@ const displayRows = computed<LogRow[]>(() => {
     const tsShort = m ? `[${m[2]}] ` : "";
     const msg = line.slice(ts.length);
     if (!kw) {
-      rows.push({ num, raw: line, ts, tsShort, segs: [{ text: msg, hit: false }], hit: false });
+      rows.push({ num, raw: line, ts, tsShort, message: msg, segs: [{ text: msg, hit: false }], hit: false });
       continue;
     }
     const lower = msg.toLowerCase();
@@ -287,7 +288,7 @@ const displayRows = computed<LogRow[]>(() => {
       hit = true;
       idx = found + kw.length;
     }
-    rows.push({ num, raw: line, ts, tsShort, segs, hit });
+    rows.push({ num, raw: line, ts, tsShort, message: msg, segs, hit });
   }
   return rows;
 });
@@ -302,6 +303,60 @@ const dateCount = computed(() => displayRows.value.length);
 // ---------- 按「次」分组，再按固定结果标记分类（§3.4） ----------
 // 结尾 === 前的空格按契约示例可缺省（`...）===`），故放宽为 `. *===`
 const MARKER_RE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] === .*===$/;
+const MESSAGE_MARKER_RE = /^===\s*(.*?)\s*===$/;
+const ISO_TIME_RE = /\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})/g;
+
+function compactIsoTime(text: string): string {
+  return text.replace(ISO_TIME_RE, "$1");
+}
+
+function shortRunId(run: string): string {
+  const short = run.split(/[-_]/).filter(Boolean).pop() || run;
+  return short.length > 12 ? short.slice(-8) : short;
+}
+
+function displayMessage(message: string, result: LogResult): string {
+  const marker = MESSAGE_MARKER_RE.exec(message)?.[1];
+  if (marker) {
+    const restart = /^定时重启（source=restart(?:，v([^，]+))?，run=([^）]+)）$/.exec(marker);
+    if (restart) {
+      const version = restart[1] && (result === "error" || result === "warning") ? ` · v${restart[1]}` : "";
+      return `=== 定时重启${version} · run ${shortRunId(restart[2])} ===`;
+    }
+    const trigger = /^触发执行（v([^，]+)，run=([^）]+)）$/.exec(marker);
+    if (trigger) {
+      const version = result === "error" || result === "warning" ? ` · v${trigger[1]}` : "";
+      return `=== 触发执行${version} · run ${shortRunId(trigger[2])} ===`;
+    }
+    return `=== ${compactIsoTime(marker)} ===`;
+  }
+  const source = /^\[source=restart\]\s*(.*)$/.exec(message)?.[1];
+  if (source) return compactIsoTime(source.replace(/^计划到点：/, "计划到点 "));
+  const terminal = /^\[result=[^\]]+\]\s*(.*)$/.exec(message)?.[1];
+  if (terminal) return `结果：${compactIsoTime(terminal)}`;
+  const warning = /^\[event=warning\]\s*(.*)$/.exec(message)?.[1];
+  if (warning) return `警告：${compactIsoTime(warning.replace(/^警告[:：]\s*/, ""))}`;
+  return compactIsoTime(message);
+}
+
+function highlightSegments(text: string): LogSeg[] {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return [{ text, hit: false }];
+  const lower = text.toLowerCase();
+  const segs: LogSeg[] = [];
+  let idx = 0;
+  for (;;) {
+    const found = lower.indexOf(kw, idx);
+    if (found === -1) {
+      segs.push({ text: text.slice(idx), hit: false });
+      break;
+    }
+    if (found > idx) segs.push({ text: text.slice(idx), hit: false });
+    segs.push({ text: text.slice(found, found + kw.length), hit: true });
+    idx = found + kw.length;
+  }
+  return segs;
+}
 
 interface LogGroup {
   /** 标记行的全文行号（稳定 key）；杂组为 legacy-首行行号 */
@@ -338,6 +393,10 @@ const groups = computed<LogGroup[]>(() => {
   return out.map(group => {
     group.result = classifyLogRun(group.rows.map(row => row.raw));
     if (only) group.rows = group.rows.filter(row => MARKER_RE.test(row.raw) || row.hit);
+    group.rows = group.rows.map(row => ({
+      ...row,
+      segs: highlightSegments(displayMessage(row.message, group.result))
+    }));
     return group;
   }).filter(group => group.rows.length > 0 && (!resultFilter.value || group.result === resultFilter.value));
 });
@@ -384,7 +443,8 @@ onBeforeUnmount(() => {
       <span v-if="logTotal">共 {{ logTotal }} 行</span>
     </header>
 
-    <div v-if="pageLoading" class="skeleton-block">
+    <div v-if="pageLoading" class="skeleton-block skeleton-plain">
+      <div class="skeleton skeleton-toolbar"></div>
       <div class="skeleton" style="width: 45%"></div>
       <div class="skeleton" style="width: 92%"></div>
       <div class="skeleton" style="width: 78%"></div>

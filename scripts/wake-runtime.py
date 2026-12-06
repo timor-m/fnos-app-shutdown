@@ -337,7 +337,9 @@ class RestartScheduler:
         self.state.update(result='restart', last_slot=due['slot'], last_run=due)
         self.save()
         try:
-            self.log(data_dir, '=== 定时重启（source=restart，run=%s-%s）===' % (due['at'], os.getpid()), now)
+            script_version = os.environ.get('FNOS_SHUTDOWN_SCRIPT_VERSION', '')
+            version = '，v%s' % script_version if script_version else ''
+            self.log(data_dir, '=== 定时重启（source=restart%s，run=%s-%s）===' % (version, due['at'], os.getpid()), now)
             self.log(data_dir, '[source=restart] 计划到点：%s%s' % (due['at'], ' · ' + due['note'] if due['note'] else ''), now)
             self.log(data_dir, '[result=restart] 已发起定时重启', now)
             action()

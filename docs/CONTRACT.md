@@ -529,5 +529,5 @@ sudo /usr/local/sbin/fnos-shutdown-executor.sh --uninstall
 - 共用签名执行器内嵌的 Python 标准库调度实现，按 NAS 系统时区计算未来 7 天预览。不存在的夏令时墙钟时间跳过，重复时间只执行第一次；重启不依赖 RTC、systemd 关机钩子或 `wake.json`。
 - `--restart-inspect`/`--restart-validate` 从 stdin 接收不超过 64 KiB 的 JSON，无系统写入，任意用户可用；`--restart-tick` 仅 root 调用、无额外参数，数据目录只从既有 root:root 600 锚点读取。新增动作仅为固定 `/sbin/reboot`，不接受路径、环境指定的命令或调用方脚本。
 - root 独立 cron `/etc/cron.d/fnos-shutdown-restart` 每分钟触发一次。仅在当前本地墙钟时间和星期匹配启用计划时重启；不继承智能关机的空闲检查，也不因智能关机或 RTC 总开关关闭而停用。配置缺失按默认关闭处理；配置损坏、数据目录无效或测量失败时不得重启，并在状态中报告错误。
-- 状态写入 root 所有 `/var/lib/fnos-shutdown-restart/status.json`，应用只读。状态记录已应用配置、下一次重启、最近执行、心跳和错误；`last_slot` 防止同一本地分钟重复执行。执行前先写状态与日志，动作失败记录 `[result=error]`，成功发起记录 `[result=restart]`。重启日志写入既有 `executor/YYYY-MM.log`，会话行含 `source=restart`，沿用固定标记解析和清理契约。
+- 状态写入 root 所有 `/var/lib/fnos-shutdown-restart/status.json`，应用只读。状态记录已应用配置、下一次重启、最近执行、心跳和错误；`last_slot` 防止同一本地分钟重复执行。执行前先写状态与日志，动作失败记录 `[result=error]`，成功发起记录 `[result=restart]`。重启日志写入既有 `executor/YYYY-MM.log`，会话行含 `source=restart`；新版执行器同时在会话行写入执行器版本，展示层仅异常或警告时显示版本。沿用固定标记解析和清理契约。
 - 新增 GET/PUT `/api/restart`；GET 返回预览与执行状态，PUT 校验后保存。已安装且验签通过的 root 执行器在主流程中自动补齐缺失的固定重启 cron，通常不超过 10 分钟，无需再次 SSH；已有自定义或符号链接 cron 文件不得覆盖，失败时记录警告并保留人工部署修复入口。首次安装仍由 `--install` 安装 cron。卸载先移除重启 cron，再移除执行器与锚点；应用卸载导致数据目录失效时安全退出，不创建目录、不重启。

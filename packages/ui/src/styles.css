@@ -1324,19 +1324,35 @@ select.input {
 .skeleton-block {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 16px;
-  padding: 22px 24px;
+  gap: 12px;
+  padding: 16px;
   border-radius: var(--r-lg);
   background: var(--bg-card);
   border: 1px solid var(--border);
 }
 
+.skeleton-block.skeleton-plain {
+  flex: 1;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .skeleton {
   height: 14px;
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--bg-hover);
   animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton-toolbar {
+  height: 30px;
+  margin-bottom: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
 }
 
 @keyframes skeleton-pulse {
