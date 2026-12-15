@@ -1,40 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, toRef } from "vue";
 import { ChevronDown, CircleAlert, Clock3, Plus, RefreshCw, RotateCw, Save, Trash2 } from "lucide-vue-next";
-import { apiGet, apiSend, type RestartConfig, type RestartData, type RestartPlan } from "../api";
+import type { RestartConfig, RestartData } from "../api";
 import { formatWeekdays } from "../utils";
+import { useScheduleEditor } from "../useScheduleEditor";
 import ScheduleFields from "./ScheduleFields.vue";
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ "open-deploy": [] }>();
-const data = ref<RestartData | null>(null);
-const draft = ref<RestartConfig | null>(null);
-const revision = ref("");
-const baseline = ref("");
-const loading = ref(false);
-const saving = ref(false);
-const error = ref("");
-const message = ref("");
-const removedPlan = ref<{ plan: RestartPlan; index: number } | null>(null);
-const expandedPlan = ref<string | null>(null);
-let requestEpoch = 0;
-
-const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== baseline.value);
-const conflicts = computed(() => {
-  const slots = new Set<string>();
-  const errors: string[] = [];
-  for (const [i, p] of (draft.value?.plans || []).entries()) {
-    if (!p.weekdays.length) errors.push(`第 ${i + 1} 条计划需要选择星期`);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) errors.push(`第 ${i + 1} 条计划时间无效`);
-    if (!p.enabled) continue;
-    for (const day of p.weekdays) {
-      const slot = `${day}-${p.time}`;
-      if (slots.has(slot)) errors.push(`第 ${i + 1} 条计划与其他启用计划重复`);
-      slots.add(slot);
-    }
-  }
-  return [...new Set(errors)];
+const { data, draft, loading, saving, error, message, removedPlan, expandedPlan, dirty, conflicts, load, save, reset, add, removePlan, undoRemove } = useScheduleEditor<RestartConfig, RestartData>({
+  api: "restart",
+  active: toRef(props, "active"),
+  newPlan: () => ({ enabled: true, time: "04:00", weekdays: [0], note: "" }),
+  savedMessage: "配置已保存，执行器将在下一分钟采用；以执行状态为准。"
 });
+
 const stale = computed(() => {
   const state = data.value?.state;
   return !state?.checked_at || Date.parse(data.value!.server_time) - Date.parse(state.checked_at) > 180_000;
@@ -47,65 +27,7 @@ const statusText = computed(() => {
   if (pending.value) return "等待执行器应用配置";
   return data.value.config.enabled && data.value.config.plans.some(p => p.enabled) ? "计划已启用" : "定时重启已停用";
 });
-
-function accept(result: RestartData, replaceDraft: boolean) {
-  data.value = result;
-  if (replaceDraft) {
-    draft.value = JSON.parse(JSON.stringify(result.config));
-    removedPlan.value = null;
-    if (!draft.value.plans.some(p => p.id === expandedPlan.value)) expandedPlan.value = null;
-    baseline.value = JSON.stringify(draft.value);
-    revision.value = result.revision;
-  }
-}
-async function load(quiet = false) {
-  if (loading.value || saving.value || (!props.active && quiet)) return;
-  const epoch = ++requestEpoch;
-  loading.value = true;
-  if (!quiet) error.value = "";
-  try {
-    const result = await apiGet<RestartData>("restart");
-    if (epoch === requestEpoch) accept(result, !dirty.value);
-  } catch (err) {
-    if (!quiet) error.value = err instanceof Error ? err.message : "加载失败";
-  } finally { loading.value = false; }
-}
-async function save() {
-  if (!draft.value || conflicts.value.length) return;
-  ++requestEpoch;
-  saving.value = true; error.value = ""; message.value = "";
-  try {
-    accept(await apiSend<RestartData>("PUT", "restart", { revision: revision.value, config: draft.value }), true);
-    message.value = "配置已保存，执行器将在下一分钟采用；以执行状态为准。";
-  } catch (err) { error.value = err instanceof Error ? err.message : "保存失败"; }
-  finally { saving.value = false; }
-}
-function reset() { if (data.value) { accept(data.value, true); message.value = "已恢复服务器上的配置"; } }
-function add() {
-  if (!draft.value || draft.value.plans.length >= 64) return;
-  const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
-  const id = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-  draft.value.plans.push({ id, enabled: true, time: "04:00", weekdays: [0], note: "" });
-  expandedPlan.value = id;
-  message.value = "";
-}
-function removePlan(index: number) {
-  if (!draft.value) return;
-  const [plan] = draft.value.plans.splice(index, 1);
-  if (expandedPlan.value === plan.id) expandedPlan.value = null;
-  removedPlan.value = { plan, index };
-}
-function undoRemove() {
-  if (!draft.value || !removedPlan.value || draft.value.plans.length >= 64) return;
-  draft.value.plans.splice(removedPlan.value.index, 0, removedPlan.value.plan);
-  removedPlan.value = null;
-}
 function fmt(at: string) { return at.slice(0, 16).replace("T", " "); }
-function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value) { event.preventDefault(); event.returnValue = ""; } }
-
-let timer: ReturnType<typeof setInterval>;
-onMounted(() => { window.addEventListener("beforeunload", beforeUnload); void load(); timer = setInterval(() => void load(true), 15000); });
-onBeforeUnmount(() => { clearInterval(timer); window.removeEventListener("beforeunload", beforeUnload); });
 </script>
 
 <template>

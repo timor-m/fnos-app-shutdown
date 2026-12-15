@@ -6,6 +6,7 @@ import { formatClock, formatCountdown, formatRelative } from "../utils";
 
 const emit = defineEmits<{ (e: "open-deploy"): void; (e: "open-shutdown"): void; (e: "open-restart"): void; (e: "open-wake"): void }>();
 const POLL_INTERVAL_MS = 30_000;
+const PLAN_POLL_INTERVAL_MS = 300_000;
 const loading = ref(true);
 const error = ref("");
 const status = ref<StatusData | null>(null);
@@ -158,11 +159,14 @@ const CHECK_NAME_ZH: Record<string, string> = {
 const RESULT_ICON: Record<DryRunCheckResult, Component> = { pass: CheckCircle2, busy: XCircle, skip: MinusCircle, fail: AlertTriangle };
 const RESULT_CLASS: Record<DryRunCheckResult, string> = { pass: "text-ok", busy: "cr-danger", skip: "cr-muted", fail: "text-warn" };
 
+let planTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void loadStatus(); void loadWake(); void loadRestart();
-  timer = setInterval(() => { void loadStatus(true); void loadWake(); void loadRestart(); }, POLL_INTERVAL_MS);
+  timer = setInterval(() => void loadStatus(true), POLL_INTERVAL_MS);
+  // 计划状态变化慢，降低刷新频率，减少执行器子进程调用。
+  planTimer = setInterval(() => { void loadWake(); void loadRestart(); }, PLAN_POLL_INTERVAL_MS);
 });
-onBeforeUnmount(() => { if (timer) clearInterval(timer); });
+onBeforeUnmount(() => { if (timer) clearInterval(timer); if (planTimer) clearInterval(planTimer); });
 </script>
 
 <template>

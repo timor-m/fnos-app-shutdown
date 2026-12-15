@@ -10,6 +10,8 @@ test('built API enforces login, origin, bounded bodies and server-owned identity
   const dir = await mkdtemp(join(process.cwd(), 'work/api-'));
   process.env.STORAGE_DIR = dir; process.env.LOG_DIR = dir; process.env.NODE_ENV = 'development';
   const nativeFetch = globalThis.fetch; const upstream = [];
+  const originalSocketPath = process.env.FNOS_SOCKET_PATH;
+  delete process.env.FNOS_SOCKET_PATH;
   globalThis.fetch = async (url, options) => {
     assert.ok(String(url).startsWith('https://gateway.lby.link/apps/v1/'));
     upstream.push({ url, options });
@@ -18,6 +20,13 @@ test('built API enforces login, origin, bounded bodies and server-owned identity
     return Response.json({ success: true, data: options.method === 'POST' ? { number: 'B0001', version: 1 } : { items: [], total: 0 } });
   };
   const { middleware } = await import('../.server-dist/server/index.mjs');
+  const startupPath = '/feedbacks?page=1&pageSize=1';
+  for (let i = 0; i < 50 && !upstream.some(call => String(call.url).endsWith(startupPath)); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  const startup = upstream.filter(call => String(call.url).endsWith(startupPath));
+  assert.equal(startup.length, 1);
+  assert.equal(startup[0].options.method, 'GET');
+  assert.equal(startup[0].options.headers['x-app-id'], 'fnos-app-shutdown');
+  assert.equal(startup[0].options.headers['x-debug'], '1');
   const server = createServer(middleware); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const base = origin + '/app/fnos-app-shutdown/api/feedback/';
@@ -70,8 +79,11 @@ test('built API enforces login, origin, bounded bodies and server-owned identity
     response = await post({ title: 'production rejects dev origin' }, { Origin: process.env.VITE_DEV_SERVER_URL, 'x-trim-userid': '1' }); assert.equal(response.status, 403);
     delete process.env.FNOS_SOCKET_PATH;
     delete process.env.VITE_DEV_SERVER_URL;
+    assert.equal(upstream.filter(call => String(call.url).endsWith(startupPath)).length, 1);
   } finally {
     globalThis.fetch = nativeFetch; await new Promise(resolve => server.close(resolve));
+    if (originalSocketPath === undefined) delete process.env.FNOS_SOCKET_PATH;
+    else process.env.FNOS_SOCKET_PATH = originalSocketPath;
     await rm(dir, { recursive: true, force: true });
   }
 });

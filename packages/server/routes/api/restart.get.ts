@@ -1,6 +1,6 @@
 import { defineEventHandler, setResponseStatus } from "h3";
 import { ok, fail } from "../../utils/api-response";
-import { readRestart } from "../../services/restart.service";
+import { readRestart } from "../../services/schedule.service";
 
 export default defineEventHandler(async (event) => {
   try { return ok(await readRestart()); }

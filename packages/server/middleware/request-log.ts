@@ -6,6 +6,7 @@ export default defineEventHandler((event) => {
   const url = getRequestURL(event);
 
   event.node.res.on("finish", () => {
+    if (!url.pathname.includes("/api/")) return;
     void writeLog("info", "request", {
       method: event.method,
       path: url.pathname,

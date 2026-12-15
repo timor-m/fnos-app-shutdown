@@ -1,6 +1,6 @@
 import { defineEventHandler, getHeader, readRawBody, setResponseStatus } from "h3";
 import { ok, fail } from "../../utils/api-response";
-import { saveRestart } from "../../services/restart.service";
+import { saveRestart } from "../../services/schedule.service";
 
 export default defineEventHandler(async (event) => {
   if (getHeader(event, "content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
