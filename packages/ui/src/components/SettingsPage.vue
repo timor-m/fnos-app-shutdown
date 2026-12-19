@@ -167,6 +167,14 @@ function togglePlanWeekday(plan: ShutdownPlan, value: number) {
   else plan.weekdays.push(value);
 }
 
+function matchesPlanDays(plan: ShutdownPlan, days: number[]) {
+  return plan.weekdays.length === days.length && days.every((day) => plan.weekdays.includes(day));
+}
+
+function setPlanWeekdays(plan: ShutdownPlan, days: number[]) {
+  plan.weekdays = [...days];
+}
+
 function newPlanId() {
   // Works on fnOS HTTP origins where crypto.randomUUID may not be exposed.
   const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
@@ -548,18 +556,27 @@ onBeforeUnmount(() => {
               <button class="btn small" type="button" :aria-label="`删除第 ${index + 1} 条计划`" @click="removePlan(index)">删除</button>
             </div>
           </div>
-          <div class="weekday-row">
-            <button
-              v-for="d in WEEKDAYS"
-              :key="d.value"
-              type="button"
-              class="weekday-btn"
-              :class="{ on: plan.weekdays.includes(d.value) }"
-              :aria-label="`第 ${index + 1} 条计划星期${d.label}`"
-              @click="togglePlanWeekday(plan, d.value)"
-            >
-              {{ d.label }}
-            </button>
+          <div class="wake-repeat">
+            <span class="field-desc">重复</span>
+            <div class="wake-presets">
+              <button type="button" :aria-pressed="matchesPlanDays(plan, [0, 1, 2, 3, 4, 5, 6])" :class="{ selected: matchesPlanDays(plan, [0, 1, 2, 3, 4, 5, 6]) }" @click="setPlanWeekdays(plan, [0, 1, 2, 3, 4, 5, 6])">每天</button>
+              <button type="button" :aria-pressed="matchesPlanDays(plan, [1, 2, 3, 4, 5])" :class="{ selected: matchesPlanDays(plan, [1, 2, 3, 4, 5]) }" @click="setPlanWeekdays(plan, [1, 2, 3, 4, 5])">工作日</button>
+              <button type="button" :aria-pressed="matchesPlanDays(plan, [0, 6])" :class="{ selected: matchesPlanDays(plan, [0, 6]) }" @click="setPlanWeekdays(plan, [0, 6])">周末</button>
+            </div>
+            <div class="weekday-row">
+              <button
+                v-for="d in WEEKDAYS"
+                :key="d.value"
+                type="button"
+                class="weekday-btn"
+                :class="{ on: plan.weekdays.includes(d.value) }"
+                :aria-pressed="plan.weekdays.includes(d.value)"
+                :aria-label="`第 ${index + 1} 条计划星期${d.label}`"
+                @click="togglePlanWeekday(plan, d.value)"
+              >
+                {{ d.label }}
+              </button>
+            </div>
           </div>
           <p v-if="TIME_RE.test(plan.start.trim()) && TIME_RE.test(plan.end.trim()) && plan.start.trim() > plan.end.trim()" class="cross-hint">跨零点，将于次日 {{ plan.end }} 结束</p>
           <input v-model="plan.note" class="input" type="text" maxlength="120" placeholder="备注（可选，最多 120 字）" />
