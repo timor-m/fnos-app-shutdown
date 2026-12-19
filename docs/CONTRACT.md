@@ -84,12 +84,19 @@
 
 ### 3.1 `config.json`（应用写 → executor 读）
 
-完整 schema（示例值即默认值）。结构为「全局参数 + 逐检查项开关与阈值」：
+完整 schema（示例值即默认值）。结构为「全局参数 + 关机计划 + 逐检查项开关与阈值」：
 
 ```json
 {
+  "version": 2,
   "enabled": true,
-  "window": { "start": "23:00", "end": "08:00" },
+  "schedule": {
+    "plans": [
+      { "id": "default", "enabled": true, "start": "23:00", "end": "08:00",
+        "weekdays": [0, 1, 2, 3, 4, 5, 6], "note": "" }
+    ],
+    "skip_dates": []
+  },
   "check_interval_sec": 60,
   "max_checks": 60,
   "checks": {
@@ -107,8 +114,7 @@
     "vm_running":      { "enabled": false },
     "process_running": { "enabled": false, "names": [] },
     "disk_scrub":      { "enabled": false },
-    "host_online":     { "enabled": false, "hosts": [], "route_unreachable_as_offline": false },
-    "calendar_rules":  { "enabled": false, "skip_weekdays": [], "skip_dates": [] }
+    "host_online":     { "enabled": false, "hosts": [], "route_unreachable_as_offline": false }
   }
 }
 ```
@@ -117,8 +123,15 @@
 
 | 字段 | 类型 | 合法范围 | 默认 | 说明 |
 |---|---|---|---|---|
+| version | int | 固定 2 | 2 | 配置结构版本；缺省按旧版（window + calendar_rules）迁移 |
 | enabled | bool | true/false | true | 总开关；false 时 executor 触发即退 |
-| window.start / end | string | `^([01]\d\|2[0-3]):[0-5]\d$`，且 start≠end | 23:00 / 08:00 | 关机窗口，**左闭右开**；start>end 表示跨零点 |
+| schedule.plans | object[] | 最多 16 条 | 单条每天 23:00–08:00 | 关机计划数组 |
+| schedule.plans[].id | string | `^[A-Za-z0-9_-]{1,64}$`，计划内唯一 | — | 计划标识 |
+| schedule.plans[].enabled | bool | true/false | true | 计划开关 |
+| schedule.plans[].start / end | string | `^([01]\d\|2[0-3]):[0-5]\d$`，且 start≠end | 23:00 / 08:00 | **左闭右开**；start>end 表示跨零点 |
+| schedule.plans[].weekdays | int[] | 每项 0–6（0=周日），去重；enabled=true 时至少 1 项 | [0..6] | 按日历日生效 |
+| schedule.plans[].note | string | ≤120 字，无控制字符 | "" | 备注 |
+| schedule.skip_dates | string[] | 每项合法 `MM-DD` | [] | 例外日期，命中当天不关机 |
 | check_interval_sec | int | 10–3600 | 60 | 监控循环每轮间隔（秒） |
 | max_checks | int | 1–720 | 60 | 最大检查轮次 |
 
@@ -150,10 +163,22 @@
 | disk_scrub | （无参数） | — | — | — |
 | host_online | hosts | string[] | 每项为 IPv4 或主机名，仅含 `[a-zA-Z0-9.-]`，≤64 字符，可空数组 | [] |
 | host_online | route_unreachable_as_offline | bool | true/false；仅将 `ping` 明确报告的 `Network is unreachable` / `No route to host` 视为该主机离线，其他执行错误仍不通过 | false |
-| calendar_rules | skip_weekdays | int[] | 每项 0–6（0=周日，`date +%w` 语义），可空数组 | [] |
-| calendar_rules | skip_dates | string[] | 每项 `MM-DD`（合法月日），可空数组 | [] |
 
 > v2 检查项（第一、二批）默认 `enabled=false`，符合 §7「新增只能为可选 + 有默认」；旧 executor 读到未知检查项名忽略，行为不变。
+> v1.3.3 起「日历规则」不再是检查项，其星期与日期语义并入 §3.1 的关机计划。
+
+**v1 → v2 迁移（应用读取时在内存完成）**：
+
+- `window` → 单计划 `start/end`；
+- `checks.calendar_rules.enabled=true` 时，`skip_weekdays` 取补集作为 `weekdays`，`skip_dates` → `schedule.skip_dates`；`enabled=false` 时忽略两个数组；
+- 补集为空 → 计划 `enabled=false`（保留可编辑，避免隐性永不触发）；
+- 文件缺失/损坏 → 默认单计划（每天 23:00–08:00）。
+
+**v2 → 存储（应用写入）**：
+
+- 同时写入派生字段 `schedule_days`（星期 → `HH:MM-HH:MM` 列表）与 `schedule_skip_dates`，供 executor 免解析对象直接读取；executor 仅信任这两个字段，缺失时回退旧 `window` + `checks.calendar_rules`；
+- 单计划时额外镜像旧 `window` 与 `checks.calendar_rules`（旧 executor/旧应用回滚仍等价）；
+- 多计划无法用旧字段等价表达时写 fail-safe 镜像（`00:00-00:01` 且跳过全部星期），保证未更新的 executor 不会关机。
 
 **读取规则（executor）**：
 
@@ -312,11 +337,14 @@ done
 write_status(max_rounds_reached); exit 0
 ```
 
-### 4.4 窗口判定精确语义
+### 4.4 关机计划判定精确语义
 
-- 时刻比较粒度为分钟：`cur = HH*60+MM`，`s`、`e` 同理
-- `s < e`：窗口 = `[s, e)`；`s > e`（跨零点）：窗口 = `[s, 1440) ∪ [0, e)`；`s == e`：配置非法，回退默认
+- 时刻比较粒度为分钟：`cur = HH*60+MM`
+- 对当前**日历日**的星期 `w`：任一启用计划满足 `w ∈ weekdays` 且 `cur` 落在该计划窗口内 → 在排期内
+- `s < e`：窗口 = `[s, e)`；`s > e`（跨零点）：窗口 = `[s, 1440) ∪ [0, e)`；`s == e`：配置非法
 - **左闭右开**：整点到达 end 分钟即视为窗口外
+- 当前日期命中 `schedule.skip_dates` → 当天不在排期
+- 跨零点窗口的后半段按**次日**的星期与日期判定（与旧版 calendar_rules 逐分钟一致）
 
 ### 4.5 检查项实现（修复历史缺陷，逐项验收）
 
@@ -336,7 +364,6 @@ write_status(max_rounds_reached); exit 0
 | process_running | `pgrep` 逐一精确匹配 names（进程名，非 -f 全文） | 全部无匹配 |
 | disk_scrub | `/proc/mdstat` 无 resync/recovery/reshape/check 进行中；且每个 btrfs 挂载点 `btrfs scrub status` 无 scrub 运行中（ioctl 读内核态，不唤醒机械盘） | 同时满足 |
 | host_online | 使用系统 `ping -c 1 -W 1`；部署命令预先为其设置 `CAP_NET_RAW`。退出码 1 表示主机不可达；退出码 ≥2 时仅在 `route_unreachable_as_offline=true` 且诊断明确为 `Network is unreachable` / `No route to host` 时视为离线。DNS、权限和其他执行错误均为测量失败 | 全部不可达或按选项判定为路由不可达 |
-| calendar_rules | 当天 `date +%w` ∉ skip_weekdays 且当天 `date +%m-%d` ∉ skip_dates | 不在任何跳过列表 |
 
 - `enabled=false` 的检查项直接视为通过，不执行任何采样
 - **测量失败视为不通过（fail-safe）**：如 smbstatus 不存在、`/proc/uptime` 不可读等，该检查项按不通过处理并记警告，绝不因测量失败而误关机
@@ -349,7 +376,8 @@ executor 的能力**仅限下表，不会增加任何动态脚本/钩子机制**
 **v1 检查项**：`cpu`、`load`、`users`、`ssh`、`disk_io`、`network`
 **v2 检查项**（默认 `enabled=false`）：
 - 第一批（v0.5）：`min_uptime`、`smb_sessions`、`tcp_sessions`、`download_active`；`network` 增加 `max_tx_kbps`
-- 第二批（v0.6）：`vm_running`、`process_running`、`disk_scrub`、`host_online`、`calendar_rules`
+- 第二批（v0.6）：`vm_running`、`process_running`、`disk_scrub`、`host_online`
+- v1.3.3：`calendar_rules` 移出检查项，星期/日期语义并入 §3.1 关机计划；启用计划之外视为 `out_of_window`
 
 **动作**：`/sbin/poweroff`（全部启用检查通过时）；`/sbin/reboot`（仅 §14 的独立定时重启入口在计划到点时调用）
 
@@ -382,9 +410,9 @@ C. 动作类
 
 ## 5. 协作时序
 
-**A. 配置下发**：UI 保存 → 应用校验 → 原子写 config.json → executor 在「下一次 cron 触发」（窗口外，≤10 分钟）或「下一轮检查」（监控中，≤ check_interval_sec）采用。应用无需也无法通知 executor。
+**A. 配置下发**：UI 保存 → 应用校验 → 原子写 config.json → executor 在「下一次 cron 触发」（排期外，≤10 分钟）或「下一轮检查」（监控中，≤ check_interval_sec）采用。应用无需也无法通知 executor。
 
-**B. 今晚跳过**：UI 点击 → 应用计算当前窗口结束时刻 → 原子写 skip.json → executor 入口/下一轮退出。取消 = 删除文件。跨夜语义：skip_until 取**当前或下一窗口的 end**，由应用负责算对（executor 只做 `now < skip_until` 判断）。
+**B. 今晚跳过**：UI 点击 → 应用计算当前或下一计划窗口结束时刻 → 原子写 skip.json → executor 入口/下一轮退出。取消 = 删除文件。跨夜语义：skip_until 取**当前或下一窗口的 end**，由应用负责算对（executor 只做 `now < skip_until` 判断）。当前没有可用计划时拒绝写 skip.json。
 
 **C. 关机执行**：全部启用检查通过 → executor 先写 status `poweroff` → `exec /sbin/poweroff`。应用事后从 status.json 读到该状态用于展示（机器已关，无实时反馈）。
 
@@ -414,6 +442,7 @@ C. 动作类
 - **向前兼容**：executor 必须忽略 config.json/skip.json 中的未知字段与未知检查项名；应用新增字段/检查项只能为「可选 + 有默认」，旧 executor 读到新配置不得行为异常
 - **向后兼容**：应用展示 status.json 时容忍缺失字段（按 §3.3 谓词降级判定）；last_action 枚举只增不改
 - 任何破坏性变更（改字段语义/路径）必须 SCRIPT_VERSION 主版本 +1，且 executor 与应用在同次发布中一起更新
+- v1.3.3 的 `schedule` 属于新增可选结构：executor 优先读取 `schedule_days`/`schedule_skip_dates`，缺失时回退旧 `window` + `checks.calendar_rules`；应用保留旧字段镜像，不构成破坏性变更，SCRIPT_VERSION 仅随版本递增
 
 ## 8. 应用侧实现要求（能力清单）
 
@@ -423,8 +452,8 @@ C. 动作类
 |---|---|---|
 | GET | `/api/config` | 读 config.json，与默认值合并后返回 |
 | PUT | `/api/config` | 全字段校验（§3.1）→ 原子写 |
-| GET | `/api/status` | 综合 status.json + skip.json + config.json 返回：部署四态、今晚窗口、当前是否监控中、skip 状态 |
-| POST | `/api/skip` | 计算窗口结束时刻，原子写 skip.json |
+| GET | `/api/status` | 综合 status.json + skip.json + config.json 返回：部署四态、下一次关机窗口、当前是否监控中、skip 状态 |
+| POST | `/api/skip` | 计算当前/下一计划窗口结束时刻，原子写 skip.json |
 | DELETE | `/api/skip` | 删除 skip.json |
 | GET | `/api/logs?month=YYYY-MM` | 列举/读取 EXEC_DIR 日志，原文返回，分页 |
 | POST | `/api/logs/clear` | 登录与同源校验；预览匹配数量与快照，确认后调用受限清理入口 |
@@ -437,7 +466,7 @@ C. 动作类
 UI 三页：
 
 1. **状态页**：部署徽标、今晚计划、决策日志展示、"今晚跳过"开关
-2. **设置页**：全局区（总开关、窗口、间隔、轮次）+ **检查项区——每项一张卡片：启用开关 + 该项参数表单**（对应 §3.1 checks 结构，带范围校验）
+2. **设置页**：全局区（总开关、间隔、轮次）+ **关机计划区（多计划、开始/结束时间、星期、备注、例外日期）** + **检查项区——每项一张卡片：启用开关 + 该项参数表单**（对应 §3.1 checks 结构，带范围校验）
 3. **部署向导页**：四态卡片 + §9 命令的复制按钮 + 备选复制脚本全文
 
 ## 9. 部署命令规约（UI 一字不差展示）
@@ -487,7 +516,7 @@ sudo /usr/local/sbin/fnos-shutdown-executor.sh --uninstall
 - `fnos-shutdown-executor.sh --version` / `--dry-run`：任意用户直接验证版本与检查逻辑，零副作用
 - 手动放 config.json 后 `sudo bash -x` 跑主流程，观察每轮重读：运行中改配置（含关闭某个检查项），下一轮行为即变
 
-**端到端**：部署后改窗口为「当前时间 ±3 分钟」验证 ≤10 分钟进入监控；监控中写 skip.json 验证下一轮退出；逐项关闭/开启检查验证 §4.5 行为；`--dry-run` 全绿后等待自然关机或手动触发窗口内全条件满足。
+**端到端**：部署后改计划为「当前时间 ±3 分钟」验证 ≤10 分钟进入监控；监控中写 skip.json 验证下一轮退出；逐项关闭/开启检查验证 §4.5 行为；`--dry-run` 全绿后等待自然关机或手动触发窗口内全条件满足。
 
 ## 11. 遗留决策点（不影响契约）
 

@@ -30,7 +30,7 @@ export function parseWindowTime(value: unknown): number | null {
 }
 
 // 左闭右开；start>end 跨零点：[s,1440) ∪ [0,e)。
-export function isInWindowMinute(nowMin: number, startMin: number, endMin: number) {
+function isInWindowMinute(nowMin: number, startMin: number, endMin: number) {
   if (startMin < endMin) {
     return nowMin >= startMin && nowMin < endMin;
   }
@@ -38,46 +38,92 @@ export function isInWindowMinute(nowMin: number, startMin: number, endMin: numbe
   return nowMin >= startMin || nowMin < endMin;
 }
 
+export type ScheduleWindowPlan = {
+  enabled: boolean;
+  start: string;
+  end: string;
+  weekdays: number[];
+};
+
+export type ScheduleLike = {
+  plans: ScheduleWindowPlan[];
+  skip_dates: string[];
+};
+
 export type WindowBounds = {
   inWindow: boolean;
   start: Date;
   end: Date;
 };
 
-// 契约 §5-B：skip_until 取「当前或下一窗口的 end」，由应用负责算对。
-// 返回当前（若在窗口内）或下一窗口的起止时刻。
-export function currentOrNextWindow(now: Date, startMin: number, endMin: number): WindowBounds {
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const inWindow = isInWindowMinute(nowMin, startMin, endMin);
-  const crossMidnight = startMin > endMin;
+function monthDay(date: Date) {
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
 
-  // 窗口开始日相对今天的偏移：窗口内且已过零点（跨零点窗口的凌晨段）→ 昨天；
-  // 窗口外且今天的开始时刻已过 → 明天。
-  let dayOffset: number;
-  if (inWindow) {
-    dayOffset = crossMidnight && nowMin < endMin ? -1 : 0;
-  } else {
-    dayOffset = nowMin < startMin ? 0 : 1;
+function atMinutes(date: Date, dayOffset: number, minutes: number) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset, Math.floor(minutes / 60), minutes % 60, 0, 0);
+}
+
+function validPlan(plan: ScheduleWindowPlan): { start: number; end: number } | null {
+  const start = parseWindowTime(plan.start);
+  const end = parseWindowTime(plan.end);
+  return start === null || end === null || start === end ? null : { start, end };
+}
+
+// 星期按“日历日”生效：同一天内的凌晨段与晚间段共用当天星期。
+export function isInSchedule(now: Date, schedule: ScheduleLike) {
+  if (schedule.skip_dates.includes(monthDay(now))) return false;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const weekday = now.getDay();
+  return schedule.plans.some((plan) => {
+    if (!plan.enabled || !plan.weekdays.includes(weekday)) return false;
+    const window = validPlan(plan);
+    return Boolean(window && isInWindowMinute(nowMin, window.start, window.end));
+  });
+}
+
+// 当前（若在排期内）或下一窗口的起止时刻；8 天内没有可用计划时返回 null。
+export function scheduleWindow(now: Date, schedule: ScheduleLike): WindowBounds | null {
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const weekday = now.getDay();
+
+  if (!schedule.skip_dates.includes(monthDay(now))) {
+    let currentEnd: Date | null = null;
+    let currentStart: Date | null = null;
+    for (const plan of schedule.plans) {
+      if (!plan.enabled || !plan.weekdays.includes(weekday)) continue;
+      const window = validPlan(plan);
+      if (!window || !isInWindowMinute(nowMin, window.start, window.end)) continue;
+      const crossMidnight = window.start > window.end;
+      const morning = crossMidnight && nowMin < window.end;
+      const end = atMinutes(now, crossMidnight && !morning ? 1 : 0, window.end);
+      const start = atMinutes(now, morning ? -1 : 0, window.start);
+      if (!currentEnd || end.getTime() < currentEnd.getTime()) {
+        currentEnd = end;
+        currentStart = start;
+      }
+    }
+    if (currentStart && currentEnd) return { inWindow: true, start: currentStart, end: currentEnd };
   }
 
-  const start = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + dayOffset,
-    Math.floor(startMin / 60),
-    startMin % 60,
-    0,
-    0
-  );
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + dayOffset + (crossMidnight ? 1 : 0),
-    Math.floor(endMin / 60),
-    endMin % 60,
-    0,
-    0
-  );
+  for (let offset = 0; offset <= 8; offset++) {
+    const day = atMinutes(now, offset, 0);
+    if (schedule.skip_dates.includes(monthDay(day))) continue;
+    let candidate: WindowBounds | null = null;
+    for (const plan of schedule.plans) {
+      if (!plan.enabled || !plan.weekdays.includes(day.getDay())) continue;
+      const window = validPlan(plan);
+      if (!window) continue;
+      const start = atMinutes(day, 0, window.start);
+      if (start.getTime() <= now.getTime()) continue;
+      const crossMidnight = window.start > window.end;
+      const end = atMinutes(day, crossMidnight ? 1 : 0, window.end);
+      if (!candidate || start.getTime() < candidate.start.getTime()) {
+        candidate = { inWindow: false, start, end };
+      }
+    }
+    if (candidate) return candidate;
+  }
 
-  return { inWindow, start, end };
+  return null;
 }

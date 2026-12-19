@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 const source = (await readFile(new URL('../packages/server/assets/fnos-shutdown-executor.sh', import.meta.url), 'utf8')).split('case "${1:-}" in')[0];
@@ -79,17 +80,46 @@ test('normal polling stays silent and the final summary retains only the last bu
   assert.equal(logs.trim().split('\n').length, 2);
 });
 
-test('calendar rule renders Sunday as 周日 while preserving numeric config semantics', async () => {
-  const dir = await mkdtemp(join(process.cwd(), 'work/calendar-'));
+test('legacy calendar rules normalize into per-day windows for in_window', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'work/schedule-'));
   try {
-    await writeFile(join(dir, 'config.json'), JSON.stringify({ checks: { calendar_rules: { enabled: true, skip_weekdays: [0], skip_dates: [] } } }));
-    const harness = source + `\ndate() { case "$1" in +%w) printf '0\\n' ;; +%m-%d) printf '12-06\\n' ;; *) command date "$@" ;; esac; }\ninit_data_paths\nread_config\ncheck_calendar_rules\nprintf '%s\\n' "$R_DETAIL"\n`;
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ window: { start: '23:00', end: '08:00' }, checks: { calendar_rules: { enabled: true, skip_weekdays: [0], skip_dates: [] } } }));
+    const harness = source + `\ndate() { case "$1" in +%w) printf '0\\n' ;; +%m-%d) printf '12-06\\n' ;; +%H) printf '23\\n' ;; +%M) printf '30\\n' ;; *) command date "$@" ;; esac; }\ninit_data_paths\nread_config\nprintf 'D0=[%s] D1=[%s]\\n' "$SCHED_D0" "$SCHED_D1"\nif in_window; then printf 'IN\\n'; else printf 'OUT\\n'; fi\n`;
     const script = join(dir, 'harness.sh'); await writeFile(script, harness);
     const result = spawnSync('bash', [script], { env: { ...process.env, FNOS_SHUTDOWN_DATA_DIR: dir }, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /今天周日/);
-    assert.doesNotMatch(result.stdout, /周0/);
-    assert.match(result.stdout, /skip_weekdays=\[0\]/);
+    assert.equal(result.stdout, 'D0=[] D1=[23:00-08:00]\nOUT\n');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('v2 schedule days and exception dates drive in_window', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'work/schedule-v2-'));
+  try {
+    const run = () => {
+      const harness = source + `\ndate() { case "$1" in +%w) printf '1\\n' ;; +%m-%d) printf '12-06\\n' ;; +%H) printf '23\\n' ;; +%M) printf '30\\n' ;; *) command date "$@" ;; esac; }\ninit_data_paths\nread_config\nif in_window; then printf 'IN\\n'; else printf 'OUT\\n'; fi\n`;
+      const script = join(dir, 'harness.sh'); writeFileSync(script, harness);
+      return spawnSync('bash', [script], { env: { ...process.env, FNOS_SHUTDOWN_DATA_DIR: dir }, encoding: 'utf8' });
+    };
+    const base = { schedule_days: { 0: [], 1: ['23:00-08:00'], 2: [], 3: [], 4: [], 5: [], 6: [] } };
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ ...base, schedule_skip_dates: ['12-06'] }));
+    let result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'OUT\n');
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ ...base, schedule_skip_dates: [] }));
+    result = run();
+    assert.equal(result.stdout, 'IN\n');
+
+    // 备注中的 "checks" 等自由文本不能干扰全局区与检查项切分。
+    await writeFile(join(dir, 'config.json'), JSON.stringify({
+      ...base,
+      schedule: { plans: [{ id: 'a', enabled: true, start: '23:00', end: '08:00', weekdays: [1], note: 'checks "checks":{' }] },
+      checks: { cpu: { enabled: false } }
+    }));
+    const splitHarness = source + `\ninit_data_paths\nread_config\nprintf 'cpu=%s\\n' "$CFG_CPU_EN"\n`;
+    const script = join(dir, 'split.sh'); writeFileSync(script, splitHarness);
+    const split = spawnSync('bash', [script], { env: { ...process.env, FNOS_SHUTDOWN_DATA_DIR: dir }, encoding: 'utf8' });
+    assert.equal(split.status, 0, split.stderr);
+    assert.equal(split.stdout, 'cpu=false\n');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

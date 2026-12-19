@@ -3,7 +3,7 @@ import { ok } from "../../utils/api-response";
 import { readConfig } from "../../services/config.service";
 import { readExecutorStatus } from "../../services/executor.service";
 import { readSkip } from "../../services/skip.service";
-import { currentOrNextWindow, parseWindowTime, toLocalIso } from "../../utils/local-time";
+import { scheduleWindow, toLocalIso } from "../../utils/local-time";
 
 export default defineEventHandler(async () => {
   const now = new Date();
@@ -13,9 +13,7 @@ export default defineEventHandler(async () => {
     readSkip(now)
   ]);
 
-  const startMin = parseWindowTime(config.window.start) ?? 23 * 60;
-  const endMin = parseWindowTime(config.window.end) ?? 8 * 60;
-  const window = currentOrNextWindow(now, startMin, endMin);
+  const window = scheduleWindow(now, config.schedule);
 
   return ok({
     executor: {
@@ -27,14 +25,13 @@ export default defineEventHandler(async () => {
     skip,
     config: {
       enabled: config.enabled,
-      window: config.window,
       checkIntervalSec: config.check_interval_sec,
       maxChecks: config.max_checks
     },
     tonight: {
-      windowStart: toLocalIso(window.start),
-      windowEnd: toLocalIso(window.end),
-      inWindow: window.inWindow,
+      windowStart: window ? toLocalIso(window.start) : null,
+      windowEnd: window ? toLocalIso(window.end) : null,
+      inWindow: window?.inWindow ?? false,
       monitoring: executor.status?.monitoring === true
     }
   });

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { ListChecks, RotateCcw, Settings2, Undo2 } from "lucide-vue-next";
-import { apiGet, apiSend, type ShutdownConfig } from "../api";
+import { apiGet, apiSend, type ShutdownConfig, type ShutdownPlan } from "../api";
 import TimePicker from "./TimePicker.vue";
 
 const loading = ref(true);
@@ -23,8 +23,8 @@ const fieldErrors = reactive<Record<string, string>>({});
 function defaultForm() {
   return {
     enabled: true,
-    windowStart: "23:00",
-    windowEnd: "08:00",
+    plans: [{ id: "default", enabled: true, start: "23:00", end: "08:00", weekdays: [0, 1, 2, 3, 4, 5, 6], note: "" }] as ShutdownPlan[],
+    skipDates: "",
     checkIntervalSec: "60",
     maxChecks: "60",
     cpu: { enabled: true, maxPercent: "10" },
@@ -45,8 +45,7 @@ function defaultForm() {
     vmRunning: { enabled: false },
     processRunning: { enabled: false, names: "" },
     diskScrub: { enabled: false },
-    hostOnline: { enabled: false, hosts: "", routeUnreachableAsOffline: false },
-    calendarRules: { enabled: false, skipWeekdays: [] as number[], skipDates: "" }
+    hostOnline: { enabled: false, hosts: "", routeUnreachableAsOffline: false }
   };
 }
 
@@ -64,7 +63,7 @@ const enabledCheckCount = computed(() => [
   form.cpu.enabled, form.load.enabled, form.users.enabled, form.ssh.enabled, form.diskIo.enabled,
   form.network.enabled, form.minUptime.enabled, form.smbSessions.enabled, form.tcpSessions.enabled,
   form.downloadActive.enabled, form.vmRunning.enabled, form.processRunning.enabled, form.diskScrub.enabled,
-  form.hostOnline.enabled, form.calendarRules.enabled
+  form.hostOnline.enabled
 ].filter(Boolean).length);
 
 /** 放弃修改，恢复为已保存值 */
@@ -109,8 +108,8 @@ async function onMasterToggle() {
 
 function fillFromConfig(config: ShutdownConfig) {
   form.enabled = config.enabled;
-  form.windowStart = config.window.start;
-  form.windowEnd = config.window.end;
+  form.plans = config.schedule.plans.map((plan) => ({ ...plan, weekdays: [...plan.weekdays] }));
+  form.skipDates = config.schedule.skip_dates.join(", ");
   form.checkIntervalSec = String(config.check_interval_sec);
   form.maxChecks = String(config.max_checks);
   form.cpu = { enabled: config.checks.cpu.enabled, maxPercent: String(config.checks.cpu.max_percent) };
@@ -149,14 +148,9 @@ function fillFromConfig(config: ShutdownConfig) {
     hosts: config.checks.host_online.hosts.join(", "),
     routeUnreachableAsOffline: config.checks.host_online.route_unreachable_as_offline ?? false
   };
-  form.calendarRules = {
-    enabled: config.checks.calendar_rules.enabled,
-    skipWeekdays: [...config.checks.calendar_rules.skip_weekdays],
-    skipDates: config.checks.calendar_rules.skip_dates.join(", ")
-  };
 }
 
-// ---------- 星期几多选（calendar_rules.skip_weekdays，0=周日） ----------
+// ---------- 关机计划（星期 0=周日） ----------
 const WEEKDAYS: { value: number; label: string }[] = [
   { value: 0, label: "日" },
   { value: 1, label: "一" },
@@ -167,25 +161,29 @@ const WEEKDAYS: { value: number; label: string }[] = [
   { value: 6, label: "六" }
 ];
 
-function toggleWeekday(value: number) {
-  const list = form.calendarRules.skipWeekdays;
-  const i = list.indexOf(value);
-  if (i >= 0) list.splice(i, 1);
-  else list.push(value);
+function togglePlanWeekday(plan: ShutdownPlan, value: number) {
+  const i = plan.weekdays.indexOf(value);
+  if (i >= 0) plan.weekdays.splice(i, 1);
+  else plan.weekdays.push(value);
+}
+
+function newPlanId() {
+  // Works on fnOS HTTP origins where crypto.randomUUID may not be exposed.
+  const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function addPlan() {
+  if (form.plans.length >= 16) return;
+  form.plans.push({ id: newPlanId(), enabled: true, start: "23:00", end: "08:00", weekdays: [0, 1, 2, 3, 4, 5, 6], note: "" });
+}
+
+function removePlan(index: number) {
+  form.plans.splice(index, 1);
 }
 
 // ---------- §3.1 范围校验 ----------
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** 跨零点提示：start > end 时工作时段跨日 */
-const crossMidnightHint = computed(() => {
-  const s = form.windowStart.trim();
-  const e = form.windowEnd.trim();
-  if (TIME_RE.test(s) && TIME_RE.test(e) && s > e) {
-    return `工作时段跨零点，将于次日 ${e} 结束`;
-  }
-  return "";
-});
 
 function numInRange(raw: string, min: number, max: number, integer: boolean): number | null {
   const n = Number(raw.trim());
@@ -245,6 +243,17 @@ function parseMonthDayList(raw: string): string[] | null {
   return parsed;
 }
 
+function toMinutes(value: string): number {
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+}
+
+// 每个日历日的生效区间：同日窗口为 [start,end)；跨零点为 [0,end) ∪ [start,1440)。
+function planSegments(plan: ShutdownPlan): { start: number; end: number }[] {
+  const start = toMinutes(plan.start);
+  const end = toMinutes(plan.end);
+  return start < end ? [{ start, end }] : [{ start: 0, end }, { start, end: 1440 }];
+}
+
 /**
  * 校验并组装完整 config；全部合法返回对象，否则返回 null。
  * collectErrors 时把错误写入 fieldErrors（用于表单内联提示）；总开关即时保存时不打扰表单。
@@ -261,10 +270,42 @@ function buildConfig(
     Object.keys(fieldErrors).forEach((k) => delete fieldErrors[k]);
   }
 
-  if (!TIME_RE.test(s.windowStart.trim())) setErr("windowStart", "格式须为 HH:MM（00:00–23:59）");
-  if (!TIME_RE.test(s.windowEnd.trim())) setErr("windowEnd", "格式须为 HH:MM（00:00–23:59）");
-  if (TIME_RE.test(s.windowStart.trim()) && s.windowStart.trim() === s.windowEnd.trim()) {
-    setErr("windowEnd", "开始与结束时间不能相同");
+  const plans: ShutdownPlan[] = [];
+  const planIds = new Set<string>();
+  if (s.plans.length > 16) setErr("plans", "最多 16 条计划");
+  s.plans.forEach((plan, index) => {
+    const key = `plans.${index}`;
+    const start = plan.start.trim();
+    const end = plan.end.trim();
+    const weekdays = [...new Set(plan.weekdays)]
+      .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+      .sort((a, b) => a - b);
+    let problem = "";
+    if (!TIME_RE.test(start) || !TIME_RE.test(end)) problem = `第 ${index + 1} 条计划时间须为 HH:MM`;
+    else if (start === end) problem = `第 ${index + 1} 条计划开始与结束时间不能相同`;
+    else if (plan.enabled && weekdays.length === 0) problem = `第 ${index + 1} 条启用的计划至少需要选择一天`;
+    else if (plan.note.length > 120 || /[\x00-\x1f]/.test(plan.note)) problem = `第 ${index + 1} 条备注最多 120 字`;
+    else if (planIds.has(plan.id)) problem = `第 ${index + 1} 条计划标识重复`;
+    if (problem) {
+      setErr(key, problem);
+      return;
+    }
+    planIds.add(plan.id);
+    plans.push({ id: plan.id, enabled: plan.enabled, start, end, weekdays, note: plan.note });
+  });
+  for (let i = 0; i < plans.length; i++) {
+    for (let j = i + 1; j < plans.length; j++) {
+      const a = plans[i];
+      const b = plans[j];
+      if (!a.enabled || !b.enabled || !a.weekdays.some((day) => b.weekdays.includes(day))) continue;
+      if (planSegments(a).some((x) => planSegments(b).some((y) => x.start < y.end && y.start < x.end))) {
+        setErr("plans", `第 ${i + 1} 条与第 ${j + 1} 条计划在同一星期内时间重叠`);
+      }
+    }
+  }
+  const skipDates = parseMonthDayList(s.skipDates);
+  if (skipDates === null) {
+    setErr("skipDates", "日期须为合法 MM-DD（如 10-01），逗号分隔");
   }
 
   const interval = numInRange(s.checkIntervalSec, 10, 3600, true);
@@ -321,16 +362,6 @@ function buildConfig(
   if (hosts === null) {
     setErr("hostOnline.hosts", "主机仅限字母、数字、. -（IPv4 或主机名），不超过 64 字符，逗号分隔");
   }
-  const skipWeekdays = s.calendarRules.skipWeekdays.filter(
-    (d) => Number.isInteger(d) && d >= 0 && d <= 6
-  );
-  if (skipWeekdays.length !== s.calendarRules.skipWeekdays.length) {
-    setErr("calendarRules.skipWeekdays", "星期取值须为 0–6");
-  }
-  const skipDates = parseMonthDayList(s.calendarRules.skipDates);
-  if (skipDates === null) {
-    setErr("calendarRules.skipDates", "日期须为合法 MM-DD（如 10-01），逗号分隔");
-  }
 
   if (Object.keys(errors).length > 0) {
     if (collectErrors) {
@@ -340,8 +371,9 @@ function buildConfig(
   }
 
   return {
+    version: 2,
     enabled: s.enabled,
-    window: { start: s.windowStart.trim(), end: s.windowEnd.trim() },
+    schedule: { plans, skip_dates: [...new Set(skipDates!)].sort() },
     check_interval_sec: interval!,
     max_checks: maxChecks!,
     checks: {
@@ -371,11 +403,6 @@ function buildConfig(
         enabled: s.hostOnline.enabled,
         hosts: hosts!,
         route_unreachable_as_offline: s.hostOnline.routeUnreachableAsOffline
-      },
-      calendar_rules: {
-        enabled: s.calendarRules.enabled,
-        skip_weekdays: [...skipWeekdays].sort((a, b) => a - b),
-        skip_dates: skipDates!
       }
     }
   };
@@ -461,27 +488,6 @@ onBeforeUnmount(() => {
 
       <div class="field-row dependent-setting">
         <div class="field-main">
-          <label class="field-label">工作时段</label>
-          <p class="field-desc">左闭右开；开始晚于结束表示跨零点（如 23:00 – 08:00）。</p>
-        </div>
-        <div class="field-inputs window-inputs">
-          <label class="time-input-field">
-            <span class="time-input-label">开始</span>
-            <TimePicker v-model="form.windowStart" label="工作阶段开始时间" aria-label="工作阶段开始时间" />
-          </label>
-          <span class="time-range-separator" aria-hidden="true">至</span>
-          <label class="time-input-field">
-            <span class="time-input-label">结束</span>
-            <TimePicker v-model="form.windowEnd" label="工作阶段结束时间" aria-label="工作阶段结束时间" />
-          </label>
-        </div>
-      </div>
-      <p v-if="fieldErrors.windowStart" class="field-error">{{ fieldErrors.windowStart }}</p>
-      <p v-if="fieldErrors.windowEnd" class="field-error">{{ fieldErrors.windowEnd }}</p>
-      <p v-else-if="crossMidnightHint" class="cross-hint">{{ crossMidnightHint }}</p>
-
-      <div class="field-row dependent-setting">
-        <div class="field-main">
           <label class="field-label">检查间隔（秒）</label>
           <p class="field-desc">监控循环每轮间隔，范围 10–3600，默认 60。</p>
         </div>
@@ -509,6 +515,75 @@ onBeforeUnmount(() => {
       <p v-if="fieldErrors.maxChecks" class="field-error">{{ fieldErrors.maxChecks }}</p>
     </section>
 
+    <!-- 关机计划区 -->
+    <section class="panel">
+      <header class="panel-header">
+        <h2 class="panel-title">
+          <Settings2 :size="18" />
+          关机计划
+        </h2>
+        <span>按星期生效 · 跨零点后半段按次日星期判定</span>
+      </header>
+      <p class="field-desc block-desc">仅当总开关开启且当前时间落在任一启用计划内时才会进入监控；例外日期当天不关机。</p>
+
+      <div class="shutdown-plans">
+        <article v-for="(plan, index) in form.plans" :key="plan.id" class="shutdown-plan" :class="{ off: !plan.enabled }">
+          <div class="shutdown-plan-head">
+            <div class="field-inputs">
+              <label class="time-input-field">
+                <span class="time-input-label">开始</span>
+                <TimePicker v-model="plan.start" :label="`第 ${index + 1} 条计划开始时间`" />
+              </label>
+              <span class="time-range-separator" aria-hidden="true">至</span>
+              <label class="time-input-field">
+                <span class="time-input-label">结束</span>
+                <TimePicker v-model="plan.end" :label="`第 ${index + 1} 条计划结束时间`" />
+              </label>
+            </div>
+            <div class="actions-row">
+              <label class="switch" :title="plan.enabled ? '停用计划' : '启用计划'" @click.stop>
+                <input v-model="plan.enabled" type="checkbox" :aria-label="`启用第 ${index + 1} 条计划`" />
+                <span class="slider"></span>
+              </label>
+              <button class="btn small" type="button" :aria-label="`删除第 ${index + 1} 条计划`" @click="removePlan(index)">删除</button>
+            </div>
+          </div>
+          <div class="weekday-row">
+            <button
+              v-for="d in WEEKDAYS"
+              :key="d.value"
+              type="button"
+              class="weekday-btn"
+              :class="{ on: plan.weekdays.includes(d.value) }"
+              :aria-label="`第 ${index + 1} 条计划星期${d.label}`"
+              @click="togglePlanWeekday(plan, d.value)"
+            >
+              {{ d.label }}
+            </button>
+          </div>
+          <p v-if="TIME_RE.test(plan.start.trim()) && TIME_RE.test(plan.end.trim()) && plan.start.trim() > plan.end.trim()" class="cross-hint">跨零点，将于次日 {{ plan.end }} 结束</p>
+          <input v-model="plan.note" class="input" type="text" maxlength="120" placeholder="备注（可选，最多 120 字）" />
+          <p v-if="fieldErrors[`plans.${index}`]" class="field-error">{{ fieldErrors[`plans.${index}`] }}</p>
+        </article>
+      </div>
+      <div class="actions-row plan-actions">
+        <button class="btn" type="button" :disabled="form.plans.length >= 16" @click="addPlan">新增计划</button>
+        <span class="field-desc">最多 16 条；同一星期内的时间不允许重叠。</span>
+      </div>
+      <p v-if="fieldErrors.plans" class="field-error">{{ fieldErrors.plans }}</p>
+
+      <div class="field-row">
+        <div class="field-main">
+          <label class="field-label">例外日期（跳过）</label>
+          <p class="field-desc">命中当天不关机；跨零点窗口的后半段按下一天日期计算。MM-DD，逗号分隔。</p>
+        </div>
+        <div class="field-inputs">
+          <input v-model="form.skipDates" class="input" type="text" placeholder="10-01, 01-01" />
+        </div>
+      </div>
+      <p v-if="fieldErrors.skipDates" class="field-error">{{ fieldErrors.skipDates }}</p>
+    </section>
+
     <!-- 检查项区 -->
     <section class="panel">
       <header class="panel-header">
@@ -516,7 +591,7 @@ onBeforeUnmount(() => {
           <ListChecks :size="18" />
           检查项
         </h2>
-        <span>{{ enabledCheckCount }} / 15 项启用 · 点击项目编辑参数</span>
+        <span>{{ enabledCheckCount }} / 14 项启用 · 点击项目编辑参数</span>
       </header>
 
       <div class="check-grid">
@@ -828,42 +903,6 @@ onBeforeUnmount(() => {
               </span>
             </label>
             <p class="field-desc">适用于路由器断电后 NAS 报“网络不可达”或“无路由”的情况。DNS、权限等 ping 错误仍会阻止关机。</p>
-          </div>
-        </details>
-
-        <details class="check-card" :class="{ off: !form.calendarRules.enabled }" :open="form.calendarRules.enabled">
-          <summary class="check-head">
-            <div class="field-main">
-              <label class="field-label">日历规则</label>
-              <p class="field-desc">命中跳过规则的日期不关机。</p>
-            </div>
-            <div class="check-head-right">
-              <span class="check-state">{{ form.calendarRules.enabled ? "已启用" : "已停用" }}</span>
-              <label class="switch" @click.stop>
-                <input v-model="form.calendarRules.enabled" type="checkbox" />
-                <span class="slider"></span>
-              </label>
-            </div>
-          </summary>
-          <div class="check-params" :class="{ disabled: !form.calendarRules.enabled }">
-            <label class="param-label">跳过星期（点选，可多选）</label>
-            <div class="weekday-row">
-              <button
-                v-for="d in WEEKDAYS"
-                :key="d.value"
-                type="button"
-                class="weekday-btn"
-                :class="{ on: form.calendarRules.skipWeekdays.includes(d.value) }"
-                :disabled="!form.calendarRules.enabled"
-                @click="toggleWeekday(d.value)"
-              >
-                {{ d.label }}
-              </button>
-            </div>
-            <p v-if="fieldErrors['calendarRules.skipWeekdays']" class="field-error">{{ fieldErrors["calendarRules.skipWeekdays"] }}</p>
-            <label class="param-label">跳过日期（MM-DD，逗号分隔，如 10-01）</label>
-            <input v-model="form.calendarRules.skipDates" class="input" type="text" placeholder="10-01, 01-01" :disabled="!form.calendarRules.enabled" />
-            <p v-if="fieldErrors['calendarRules.skipDates']" class="field-error">{{ fieldErrors["calendarRules.skipDates"] }}</p>
           </div>
         </details>
       </div>

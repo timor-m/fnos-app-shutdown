@@ -972,10 +972,6 @@ mark {
   flex-shrink: 0;
 }
 
-.window-inputs {
-  gap: 10px;
-}
-
 .time-input-field {
   display: grid;
   gap: 4px;
@@ -1219,6 +1215,44 @@ select.input {
 
 .weekday-btn:disabled {
   cursor: not-allowed;
+}
+
+/* ---------- 关机计划 ---------- */
+
+.shutdown-plans {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.shutdown-plan {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-card);
+}
+
+.shutdown-plan.off {
+  background: var(--bg-inset);
+}
+
+.shutdown-plan-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.shutdown-plan .input {
+  width: 100%;
+}
+
+.plan-actions {
+  align-items: center;
+  margin-top: 8px;
 }
 
 /* ---------- 保存栏 ---------- */
@@ -1867,10 +1901,6 @@ select.input {
   .field-row {
     flex-direction: column;
     align-items: flex-start;
-  }
-
-  .window-inputs {
-    width: 100%;
   }
 
   .time-input-field {

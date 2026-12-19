@@ -101,12 +101,21 @@ export type CheckName =
   | "vm_running"
   | "process_running"
   | "disk_scrub"
-  | "host_online"
-  | "calendar_rules";
+  | "host_online";
+
+export interface ShutdownPlan {
+  id: string;
+  enabled: boolean;
+  start: string;
+  end: string;
+  weekdays: number[];
+  note: string;
+}
 
 export interface ShutdownConfig {
+  version: 2;
   enabled: boolean;
-  window: { start: string; end: string };
+  schedule: { plans: ShutdownPlan[]; skip_dates: string[] };
   check_interval_sec: number;
   max_checks: number;
   checks: {
@@ -129,7 +138,6 @@ export interface ShutdownConfig {
     process_running: { enabled: boolean; names: string[] };
     disk_scrub: { enabled: boolean };
     host_online: { enabled: boolean; hosts: string[]; route_unreachable_as_offline: boolean };
-    calendar_rules: { enabled: boolean; skip_weekdays: number[]; skip_dates: string[] };
   };
 }
 
@@ -157,11 +165,10 @@ export interface StatusData {
   skip: SkipInfo;
   config: {
     enabled: boolean;
-    window: { start: string; end: string };
     checkIntervalSec: number;
     maxChecks: number;
   };
-  tonight: { windowStart: string; windowEnd: string; inWindow: boolean; monitoring: boolean };
+  tonight: { windowStart: string | null; windowEnd: string | null; inWindow: boolean; monitoring: boolean };
 }
 
 // ---------- 关于页（应用内部 API，§8） ----------

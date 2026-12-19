@@ -15,7 +15,7 @@
 
 set -u
 
-SCRIPT_VERSION="1.3.2"
+SCRIPT_VERSION="1.3.3"
 
 DATA_DIR="${FNOS_SHUTDOWN_DATA_DIR:-}"
 EXEC_DIR=""
@@ -286,6 +286,21 @@ parse_strlist() { # $1=数组内部文本 $2=单项合法正则（不含首尾�
     printf '%s' "${out# }"
 }
 
+parse_schedule_intervals() { # $1=数组内部文本 -> 空格分隔 HH:MM-HH:MM；任一非法返回 1
+    local toks t out="" s e
+    toks=$(printf '%s' "$1" | grep -o '"[^"]*"' | sed 's/^"//; s/"$//')
+    if [ -z "$toks" ]; then
+        [ -z "$(printf '%s' "$1" | sed 's/[[:space:]]//g')" ] && return 0
+        return 1
+    fi
+    for t in $toks; do
+        s=${t%%-*}; e=${t#*-}
+        { is_hhmm "$s" && is_hhmm "$e" && [ "$s" != "$e" ]; } || return 1
+        out="$out $t"
+    done
+    printf '%s' "${out# }"
+}
+
 parse_excludes() { # $1=数组内部文本 -> 空格分隔 glob；任一非法返回 1
     local toks t out=""
     toks=$(printf '%s' "$1" | grep -o '"[^"]*"' | sed 's/^"//; s/"$//')
@@ -330,9 +345,12 @@ read_config() {
     CFG_HOST_ROUTE_OFFLINE=$DEF_HOST_ROUTE_OFFLINE
     CFG_CAL_EN=$DEF_CAL_EN;           CFG_CAL_WEEKDAYS=$DEF_CAL_WEEKDAYS
     CFG_CAL_DATES=$DEF_CAL_DATES
+    CFG_SCHED_FROM_CONFIG=0
+    SCHED_D0=""; SCHED_D1=""; SCHED_D2=""; SCHED_D3=""; SCHED_D4=""; SCHED_D5=""; SCHED_D6=""
+    SCHED_SKIP_DATES=""
     CONFIG_FALLBACK=false
 
-    local flat trim g checks sec arr parsed
+    local flat trim g checks sec arr parsed d ok iv checks_off
 
     if [ ! -e "$CONFIG_FILE" ]; then
         CONFIG_FALLBACK=true
@@ -355,9 +373,17 @@ read_config() {
             finalize_window; return 0 ;;
     esac
 
-    # checks 段之前为全局区（schema 顺序固定，checks 为最后一个键）
-    g=${flat%%\"checks\"*}
-    checks=${flat#"$g"}
+    # checks 段之前为全局区（schema 顺序固定，checks 为最后一个键）。
+    # 用「顶层 checks 对象以 cpu 开头」定位，避免备注等自由文本中的 "checks" 误分割；
+    # 手工配置缺少 cpu 时回退旧的首次出现切分。
+    checks_off=$(printf '%s' "$flat" | grep -bo -m1 '"checks"[[:space:]]*:[[:space:]]*{[[:space:]]*"cpu"' | cut -d: -f1)
+    if [ -n "$checks_off" ]; then
+        g=$(printf '%s' "$flat" | head -c "$checks_off")
+        checks=$(printf '%s' "$flat" | tail -c +$((checks_off + 1)))
+    else
+        g=${flat%%\"checks\"*}
+        checks=${flat#"$g"}
+    fi
 
     CFG_ENABLED=$(fld_bool "$g" enabled "$DEF_ENABLED")
     CFG_INTERVAL=$(fld_int "$g" check_interval_sec "$DEF_INTERVAL" 10 3600)
@@ -373,6 +399,39 @@ read_config() {
             CFG_WIN_START_STR=$ws; CFG_WIN_END_STR=$we
         else
             log_warn "config 字段 window 非法（start='$ws' end='$we'），回退默认 $DEF_WIN_START-$DEF_WIN_END"
+        fi
+    fi
+
+    # v2 排期：应用已把启用计划展开为「星期 -> HH:MM-HH:MM 列表」与全局例外日期。
+    if has_key "$g" schedule_days; then
+        sec=$(json_section "$g" schedule_days)
+        if [ -n "$sec" ]; then
+            ok=1
+            for d in 0 1 2 3 4 5 6; do
+                if has_key "$sec" "$d"; then
+                    arr=$(json_array "$sec" "$d")
+                    if ! parsed=$(parse_schedule_intervals "$arr"); then ok=0; break; fi
+                    printf -v "SCHED_D$d" '%s' "$parsed"
+                else
+                    printf -v "SCHED_D$d" ''
+                fi
+            done
+            if [ "$ok" = 1 ]; then
+                CFG_SCHED_FROM_CONFIG=1
+                if has_key "$g" schedule_skip_dates; then
+                    arr=$(json_array "$g" schedule_skip_dates)
+                    if ! SCHED_SKIP_DATES=$(parse_strlist "$arr" '(0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9])'); then
+                        log_warn "config 字段 schedule_skip_dates 非法，忽略例外日期"
+                        SCHED_SKIP_DATES=""
+                    fi
+                else
+                    SCHED_SKIP_DATES=""
+                fi
+            else
+                log_warn "config 字段 schedule_days 非法，回退 window/calendar 兼容判定"
+            fi
+        else
+            log_warn "config 字段 schedule_days 结构非法，回退 window/calendar 兼容判定"
         fi
     fi
 
@@ -496,8 +555,18 @@ read_config() {
 }
 
 finalize_window() {
-    CFG_WIN_S=$(hhmm_to_min "$CFG_WIN_START_STR")
-    CFG_WIN_E=$(hhmm_to_min "$CFG_WIN_END_STR")
+    # 旧配置（window + calendar_rules）在内存中归一化为逐日区间，行为与旧版逐分钟一致。
+    if [ "$CFG_SCHED_FROM_CONFIG" != 1 ]; then
+        local d skip=" " 
+        if [ "$CFG_CAL_EN" = true ]; then skip=" $CFG_CAL_WEEKDAYS "; fi
+        for d in 0 1 2 3 4 5 6; do
+            case "$skip" in
+                *" $d "*) printf -v "SCHED_D$d" '' ;;
+                *) printf -v "SCHED_D$d" '%s' "$CFG_WIN_START_STR-$CFG_WIN_END_STR" ;;
+            esac
+        done
+        if [ "$CFG_CAL_EN" = true ]; then SCHED_SKIP_DATES=$CFG_CAL_DATES; else SCHED_SKIP_DATES=""; fi
+    fi
 }
 
 # ================================================================
@@ -533,13 +602,35 @@ skip_active() {
 # ================================================================
 
 in_window() {
-    local cur
+    local cur w d list iv s e sm em skip
     cur=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
-    if [ "$CFG_WIN_S" -lt "$CFG_WIN_E" ]; then
-        [ "$cur" -ge "$CFG_WIN_S" ] && [ "$cur" -lt "$CFG_WIN_E" ]
-    else
-        [ "$cur" -ge "$CFG_WIN_S" ] || [ "$cur" -lt "$CFG_WIN_E" ]
-    fi
+    d=$(date +%m-%d)
+    # 例外日期按“当前日期”判定（与旧版 calendar_rules 逐分钟一致）。
+    for skip in $SCHED_SKIP_DATES; do
+        [ "$skip" = "$d" ] && return 1
+    done
+    w=$(date +%w)
+    case "$w" in
+        0) list=$SCHED_D0 ;;
+        1) list=$SCHED_D1 ;;
+        2) list=$SCHED_D2 ;;
+        3) list=$SCHED_D3 ;;
+        4) list=$SCHED_D4 ;;
+        5) list=$SCHED_D5 ;;
+        6) list=$SCHED_D6 ;;
+        *) return 1 ;;
+    esac
+    [ -z "$list" ] && return 1
+    for iv in $list; do
+        s=${iv%%-*}; e=${iv#*-}
+        sm=$(hhmm_to_min "$s"); em=$(hhmm_to_min "$e")
+        if [ "$sm" -lt "$em" ]; then
+            [ "$cur" -ge "$sm" ] && [ "$cur" -lt "$em" ] && return 0
+        else
+            { [ "$cur" -ge "$sm" ] || [ "$cur" -lt "$em" ]; } && return 0
+        fi
+    done
+    return 1
 }
 
 # ================================================================
@@ -608,7 +699,6 @@ check_enabled() {
         process_running) [ "$CFG_PROC_EN" = true ] ;;
         disk_scrub)      [ "$CFG_SCRUB_EN" = true ] ;;
         host_online)     [ "$CFG_HOST_EN" = true ] ;;
-        calendar_rules)  [ "$CFG_CAL_EN" = true ] ;;
         *) return 1 ;;
     esac
 }
@@ -973,36 +1063,12 @@ check_host_online() {
     R_STATUS=BUSY; return 1
 }
 
-check_calendar_rules() {
-    local w d x weekday
-    local names=(周日 周一 周二 周三 周四 周五 周六)
-    if [ -z "$CFG_CAL_WEEKDAYS" ] && [ -z "$CFG_CAL_DATES" ]; then
-        R_DETAIL="skip_weekdays/skip_dates 均为空数组，无跳过规则，视为通过"
-        return 0
-    fi
-    w=$(date +%w)   # 0=周日
-    weekday=${names[$w]}
-    d=$(date +%m-%d)
-    for x in $CFG_CAL_WEEKDAYS; do
-        if [ "$x" = "$w" ]; then
-            R_DETAIL="今天$weekday 命中 skip_weekdays=[$CFG_CAL_WEEKDAYS]，今日跳过"
-            R_STATUS=BUSY; return 1
-        fi
-    done
-    for x in $CFG_CAL_DATES; do
-        if [ "$x" = "$d" ]; then
-            R_DETAIL="今天 $d 命中 skip_dates=[$CFG_CAL_DATES]，今日跳过"
-            R_STATUS=BUSY; return 1
-        fi
-    done
-    R_DETAIL="今天$weekday $d 不在跳过列表（skip_weekdays=[${CFG_CAL_WEEKDAYS}] skip_dates=[${CFG_CAL_DATES}]）"
-    return 0
-}
+
 
 # 主流程用：启用项任一不通过即短路返回 1（§4.3 run_all_enabled_checks）
 run_all_checks() {
     local c
-    for c in cpu load users ssh disk_io network min_uptime smb_sessions tcp_sessions download_active vm_running process_running disk_scrub host_online calendar_rules; do
+    for c in cpu load users ssh disk_io network min_uptime smb_sessions tcp_sessions download_active vm_running process_running disk_scrub host_online; do
         check_enabled "$c" || continue
         if ! "check_$c"; then
             if [ "$R_STATUS" = FAIL ]; then
@@ -1028,8 +1094,8 @@ dry_run() {
     printf 'fnos-shutdown-executor --dry-run（SCRIPT_VERSION=%s）\n' "$SCRIPT_VERSION"
     printf 'DATA_DIR=%s\n' "$DATA_DIR"
     read_config
-    printf 'config: fallback=%s enabled=%s window=%s-%s interval=%ss max_checks=%s\n' \
-        "$CONFIG_FALLBACK" "$CFG_ENABLED" "$CFG_WIN_START_STR" "$CFG_WIN_END_STR" \
+    printf 'config: fallback=%s enabled=%s interval=%ss max_checks=%s\n' \
+        "$CONFIG_FALLBACK" "$CFG_ENABLED" \
         "$CFG_INTERVAL" "$CFG_MAX_CHECKS"
     if skip_active; then
         printf 'skip: 生效中（未到期或解析失败 fail-safe）\n'
@@ -1037,12 +1103,12 @@ dry_run() {
         printf 'skip: 无\n'
     fi
     if in_window; then
-        printf '工作时段: 当前在工作时段内（%s-%s，左闭右开）\n' "$CFG_WIN_START_STR" "$CFG_WIN_END_STR"
+        printf '关机计划: 当前在生效窗口内（按星期与例外日期判定，左闭右开）\n'
     else
-        printf '工作时段: 当前不在工作时段内（%s-%s，左闭右开）\n' "$CFG_WIN_START_STR" "$CFG_WIN_END_STR"
+        printf '关机计划: 当前不在生效窗口内（按星期与例外日期判定，左闭右开）\n'
     fi
     printf '检查项:\n'
-    for c in cpu load users ssh disk_io network min_uptime smb_sessions tcp_sessions download_active vm_running process_running disk_scrub host_online calendar_rules; do
+    for c in cpu load users ssh disk_io network min_uptime smb_sessions tcp_sessions download_active vm_running process_running disk_scrub host_online; do
         if ! check_enabled "$c"; then
             printf '  [%-8s] SKIP disabled（视为通过，未采样）\n' "$c"
             continue
@@ -1074,9 +1140,9 @@ usage() {
       fnos-shutdown-executor.sh --uninstall
       fnos-shutdown-executor.sh --wake-inspect|--wake-validate|--wake-tick|--wake-prepare|--wake-clear
       fnos-shutdown-executor.sh --restart-inspect|--restart-validate|--restart-tick
-  （无参数）  主流程：root 由 cron 触发，持锁后按 config.json 窗口与检查项决定关机
+  （无参数）  主流程：root 由 cron 触发，持锁后按 config.json 关机计划与检查项决定关机
   --version   输出 SCRIPT_VERSION 并退出（零副作用，任意用户）
-  --dry-run   逐项打印十五项检查结果与实测值（不取锁、不写文件、绝不关机）
+  --dry-run   逐项打印十四项检查结果与实测值（不取锁、不写文件、绝不关机）
   --clear-logs  按标准输入的月份、快照和行号清理日志（仅 root）
   --privileged-dry-run  从 root 所有的固定配置读取数据目录后执行 dry-run（仅供精确 sudoers 规则）
   --verify    执行无副作用检查并立即写入部署心跳（绝不关机）

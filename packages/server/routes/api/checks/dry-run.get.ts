@@ -7,7 +7,7 @@ import { getDataDir } from "../../../utils/data-paths";
 import { toLocalIso } from "../../../utils/local-time";
 
 // 应用内部 API（契约 §8）：执行包内 executor 脚本的 --dry-run（§4.1 零副作用、任意用户可跑），
-// 解析 stdout 得到逐项检查结果。十五项检查逻辑只存在于脚本中，此处不做任何重新实现。
+// 解析 stdout 得到逐项检查结果。十四项检查逻辑只存在于脚本中，此处不做任何重新实现。
 
 const CHECK_NAMES = [
   "cpu",
@@ -23,14 +23,13 @@ const CHECK_NAMES = [
   "vm_running",
   "process_running",
   "disk_scrub",
-  "host_online",
-  "calendar_rules"
+  "host_online"
 ] as const;
 type CheckName = (typeof CHECK_NAMES)[number];
 
 // dry_run() 逐项行格式：  [cpu     ] PASS <detail>（[%-8s] %-4s %s）
 const CHECK_LINE_RE =
-  /^\s*\[(cpu|load|users|ssh|disk_io|network|min_uptime|smb_sessions|tcp_sessions|download_active|vm_running|process_running|disk_scrub|host_online|calendar_rules)\s*\]\s+(PASS|BUSY|SKIP|FAIL)\s*(.*)$/;
+  /^\s*\[(cpu|load|users|ssh|disk_io|network|min_uptime|smb_sessions|tcp_sessions|download_active|vm_running|process_running|disk_scrub|host_online)\s*\]\s+(PASS|BUSY|SKIP|FAIL)\s*(.*)$/;
 const OVERALL_PASS_RE = /^总体: 全部启用检查通过/m;
 const OVERALL_LINE_RE = /^总体: /m;
 
@@ -103,7 +102,7 @@ function parseDryRunOutput(stdout: string): {
       detail: m[3].trim()
     });
   }
-  // 十五项缺一不可，否则视为输出格式变化导致的解析失败
+  // 十四项缺一不可，否则视为输出格式变化导致的解析失败
   const checks = CHECK_NAMES.map((n) => byName.get(n));
   if (checks.some((c) => c === undefined) || !OVERALL_LINE_RE.test(stdout)) {
     throw new Error("dry-run 输出解析失败（脚本输出格式与预期不符）");

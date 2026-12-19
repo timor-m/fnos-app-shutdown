@@ -74,6 +74,12 @@ const skipUntilDetail = computed(() => {
 });
 const skipWorking = ref(false);
 const skipError = ref("");
+const shutdownSummary = computed(() => {
+  if (!status.value?.config.enabled) return "已停用";
+  const t = status.value.tonight;
+  if (!t.windowStart || !t.windowEnd) return "已启用";
+  return `${t.windowStart.slice(11, 16)}–${t.windowEnd.slice(11, 16)} · ${skipEffective.value ? "今晚已跳过" : "已启用"}`;
+});
 async function toggleSkip() {
   skipWorking.value = true; skipError.value = "";
   try {
@@ -95,7 +101,7 @@ const lastActionText = computed(() => {
 });
 const phaseCountdown = computed(() => {
   const t = status.value?.tonight;
-  if (!t) return "";
+  if (!t?.windowStart || !t.windowEnd) return "";
   const target = new Date(t.inWindow ? t.windowEnd : t.windowStart).getTime();
   if (Number.isNaN(target)) return "";
   return `约 ${formatCountdown(target - nowTs.value)}后${t.inWindow ? "结束" : "进入工作"}`;
@@ -113,7 +119,7 @@ const nextAction = computed(() => {
   if (!status.value) return null;
   const candidates: { at: string; timestamp: number; title: string; detail: string; section: PowerSection }[] = [];
   const shutdownAt = status.value.tonight.windowStart;
-  if (status.value.config.enabled && !skipActive.value && Date.parse(shutdownAt) > nowTs.value) {
+  if (status.value.config.enabled && !skipActive.value && shutdownAt && status.value.tonight.windowEnd && Date.parse(shutdownAt) > nowTs.value) {
     candidates.push({ at: shutdownAt, timestamp: Date.parse(shutdownAt), title: "进入关机监测", detail: `${formatClock(status.value.tonight.windowStart)}–${formatClock(status.value.tonight.windowEnd)} · 空闲检查通过后关机`, section: "shutdown" });
   }
   if (restart.value?.config.enabled && restart.value.next_restart) {
@@ -154,7 +160,7 @@ function onCheckClick() {
 const CHECK_NAME_ZH: Record<string, string> = {
   cpu: "CPU 使用率", load: "系统负载", users: "登录用户", ssh: "SSH 连接", disk_io: "磁盘 IO", network: "网络活动",
   min_uptime: "最小运行时间", smb_sessions: "SMB 会话", tcp_sessions: "TCP 连接", download_active: "下载活跃",
-  vm_running: "虚拟机", process_running: "关键进程", disk_scrub: "阵列清洗", host_online: "主机在线", calendar_rules: "日历规则"
+  vm_running: "虚拟机", process_running: "关键进程", disk_scrub: "阵列清洗", host_online: "主机在线"
 };
 const RESULT_ICON: Record<DryRunCheckResult, Component> = { pass: CheckCircle2, busy: XCircle, skip: MinusCircle, fail: AlertTriangle };
 const RESULT_CLASS: Record<DryRunCheckResult, string> = { pass: "text-ok", busy: "cr-danger", skip: "cr-muted", fail: "text-warn" };
@@ -185,7 +191,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); if (planTimer) clearInt
       <div v-else class="next-power next-power-empty"><span class="next-power-icon"><Clock :size="19" /></span><span class="next-power-content"><span class="next-power-meta">下一次电源安排</span><strong>暂无未来安排</strong><small>可在电源页启用关机、重启或开机计划。</small></span></div>
 
       <div class="power-overview-grid">
-        <button type="button" @click="emit('open-shutdown')"><Power :size="18" /><span><strong>智能关机</strong><small>{{ status.config.enabled ? `${status.tonight.windowStart.slice(11,16)}–${status.tonight.windowEnd.slice(11,16)} · ${skipEffective ? '今晚已跳过' : '已启用'}` : '已停用' }}</small></span></button>
+        <button type="button" @click="emit('open-shutdown')"><Power :size="18" /><span><strong>智能关机</strong><small>{{ shutdownSummary }}</small></span></button>
         <button type="button" @click="emit('open-restart')"><RotateCw :size="18" /><span><strong>定时重启</strong><small v-if="restartError">读取失败</small><small v-else-if="restart?.config.enabled">{{ restartEnabledCount }} 条启用{{ restart.next_restart ? ' · ' + fmt(restart.next_restart.at) : '' }}</small><small v-else>已停用</small></span></button>
         <button type="button" @click="emit('open-wake')"><AlarmClock :size="18" /><span><strong>定时开机</strong><small v-if="wakeError">读取失败</small><small v-else-if="wake?.config.enabled">{{ wakeEnabledCount }} 条启用{{ wake.next_wake ? ' · ' + fmt(wake.next_wake.at) : '' }}</small><small v-else>已停用</small></span></button>
       </div>
