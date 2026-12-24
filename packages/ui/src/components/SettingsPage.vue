@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import PowerConflicts from "./PowerConflicts.vue";
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { ListChecks, RotateCcw, Settings2, Undo2 } from "lucide-vue-next";
+import { ChevronDown, CircleAlert, ListChecks, RotateCcw, Settings2, Undo2 } from "lucide-vue-next";
 import { apiGet, apiSend, type ShutdownConfig, type ShutdownPlan } from "../api";
 import TimePicker from "./TimePicker.vue";
 
+defineProps<{ active: boolean }>();
+const advanced = ref<HTMLDetailsElement | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const saving = ref(false);
@@ -59,6 +62,18 @@ function takeSnapshot(): string {
 }
 
 const dirty = computed(() => savedSnapshot.value !== "" && takeSnapshot() !== savedSnapshot.value);
+const planNotice = computed(() => {
+  if (!savedSnapshot.value) return "";
+  const saved = JSON.parse(savedSnapshot.value) as ReturnType<typeof defaultForm>;
+  const wasEnabled = saved.plans.some(plan => plan.enabled);
+  if (form.plans.some(plan => plan.enabled)) {
+    return wasEnabled ? "" : "新启用的关机计划将在保存后生效。";
+  }
+  if (wasEnabled) return "保存后将不再自动关机。";
+  return form.plans.length
+    ? "所有关机计划已停用，不会自动关机。"
+    : "尚未添加关机计划，请添加并启用至少一条计划。";
+});
 const enabledCheckCount = computed(() => [
   form.cpu.enabled, form.load.enabled, form.users.enabled, form.ssh.enabled, form.diskIo.enabled,
   form.network.enabled, form.minUptime.enabled, form.smbSessions.enabled, form.tcpSessions.enabled,
@@ -435,6 +450,9 @@ async function save() {
   toastMessage.value = "";
   const config = buildConfig(form, true);
   if (!config) {
+    if (advanced.value && (fieldErrors.checkIntervalSec || fieldErrors.maxChecks)) {
+      advanced.value.open = true;
+    }
     saveError.value = "存在非法字段，请按提示修正后再保存";
     return;
   }
@@ -474,53 +492,61 @@ onBeforeUnmount(() => {
           <Settings2 :size="18" />
           全局设置
         </h2>
-        <span>保存后最迟一个检查周期生效</span>
+        <div class="check-head-right">
+          <label class="field-label" for="shutdown-master">总开关</label>
+          <label class="switch" @click.stop>
+            <input
+              id="shutdown-master"
+              v-model="form.enabled"
+              type="checkbox"
+              aria-label="智能关机总开关"
+              aria-describedby="shutdown-master-hint"
+              :disabled="masterWorking"
+              @change="onMasterToggle"
+            />
+            <span class="slider"></span>
+          </label>
+        </div>
       </header>
+      <p id="shutdown-master-hint" class="field-desc">切换后立即生效，无需保存。关闭后，执行器触发时会直接退出，不执行检查，也不会自动关机。其他设置保存后最迟一个检查周期生效。</p>
+      <p v-if="!form.enabled" class="disabled-notice" role="status">
+        <CircleAlert :size="18" aria-hidden="true" />
+        <span><strong>已停用，将不会执行任何自动关机任务</strong>。</span>
+      </p>
 
-      <div class="field-row">
-        <div class="field-main">
-          <label class="field-label">总开关</label>
-          <p class="field-desc">切换后立即生效，无需保存；关闭后执行器触发即退出，不会执行任何检查与关机。</p>
-        </div>
-        <label class="switch" @click.stop>
-          <input
-            v-model="form.enabled"
-            type="checkbox"
-            :disabled="masterWorking"
-            @change="onMasterToggle"
-          />
-          <span class="slider"></span>
-        </label>
-      </div>
-      <p v-if="!form.enabled" class="disabled-notice" role="status">已停用；可编辑和保存，不会自动关机。</p>
-
-      <div class="field-row dependent-setting">
-        <div class="field-main">
-          <label class="field-label">检查间隔（秒）</label>
-          <p class="field-desc">监控循环每轮间隔，范围 10–3600，默认 60。</p>
-        </div>
-        <div class="field-inputs">
-          <div class="input-wrap">
-            <input v-model="form.checkIntervalSec" class="input" type="text" inputmode="numeric" />
-            <span class="unit">秒</span>
+      <details ref="advanced" class="shutdown-advanced">
+        <summary class="panel-header dependent-setting">
+          <strong class="panel-title"><ChevronDown :size="18" />高级设置</strong>
+          <span>每 {{ form.checkIntervalSec.trim() || '—' }} 秒检查一次 · 最多 {{ form.maxChecks.trim() || '—' }} 轮</span>
+        </summary>
+        <div class="field-row dependent-setting">
+          <div class="field-main">
+            <label class="field-label">检查间隔（秒）</label>
+            <p class="field-desc">监控循环每轮间隔，范围 10–3600，默认 60。</p>
+          </div>
+          <div class="field-inputs">
+            <div class="input-wrap">
+              <input v-model="form.checkIntervalSec" class="input" type="text" inputmode="numeric" />
+              <span class="unit">秒</span>
+            </div>
           </div>
         </div>
-      </div>
-      <p v-if="fieldErrors.checkIntervalSec" class="field-error">{{ fieldErrors.checkIntervalSec }}</p>
+        <p v-if="fieldErrors.checkIntervalSec" class="field-error">{{ fieldErrors.checkIntervalSec }}</p>
 
-      <div class="field-row dependent-setting">
-        <div class="field-main">
-          <label class="field-label">最大检查轮次</label>
-          <p class="field-desc">达到轮次后本轮监控放弃关机，范围 1–720，默认 60。</p>
-        </div>
-        <div class="field-inputs">
-          <div class="input-wrap">
-            <input v-model="form.maxChecks" class="input" type="text" inputmode="numeric" />
-            <span class="unit">轮</span>
+        <div class="field-row dependent-setting">
+          <div class="field-main">
+            <label class="field-label">最大检查轮次</label>
+            <p class="field-desc">达到轮次后本轮监控放弃关机，范围 1–720，默认 60。</p>
+          </div>
+          <div class="field-inputs">
+            <div class="input-wrap">
+              <input v-model="form.maxChecks" class="input" type="text" inputmode="numeric" />
+              <span class="unit">轮</span>
+            </div>
           </div>
         </div>
-      </div>
-      <p v-if="fieldErrors.maxChecks" class="field-error">{{ fieldErrors.maxChecks }}</p>
+        <p v-if="fieldErrors.maxChecks" class="field-error">{{ fieldErrors.maxChecks }}</p>
+      </details>
     </section>
 
     <!-- 关机计划区 -->
@@ -530,13 +556,18 @@ onBeforeUnmount(() => {
           <Settings2 :size="18" />
           关机计划
         </h2>
-        <span>按星期生效 · 跨零点后半段按次日星期判定</span>
+        <span>可执行关机任务的时间段</span>
       </header>
-      <p class="field-desc block-desc">仅当总开关开启且当前时间落在任一启用计划内时才会进入监控；例外日期当天不关机。</p>
 
+      <p v-if="form.enabled && planNotice" class="disabled-notice" role="status">
+        <CircleAlert :size="18" aria-hidden="true" />
+        <span>{{ planNotice }}</span>
+      </p>
+      <PowerConflicts source="shutdown" :active="active"
+        :draft="{ enabled: form.enabled, schedule: { plans: form.plans, skip_dates: parseMonthDayList(form.skipDates) ?? [] } }" />
       <div class="shutdown-plans">
         <article v-for="(plan, index) in form.plans" :key="plan.id" class="shutdown-plan" :class="{ off: !plan.enabled }">
-          <div class="shutdown-plan-head">
+          <div class="shutdown-plan-head dependent-setting">
             <div class="field-inputs">
               <label class="time-input-field">
                 <span class="time-input-label">开始</span>
@@ -549,8 +580,8 @@ onBeforeUnmount(() => {
               </label>
             </div>
             <div class="actions-row">
-              <label class="switch" :title="plan.enabled ? '停用计划' : '启用计划'" @click.stop>
-                <input v-model="plan.enabled" type="checkbox" :aria-label="`启用第 ${index + 1} 条计划`" />
+              <label class="switch" :title="!form.enabled ? '请先开启智能关机总开关' : plan.enabled ? '停用计划' : '启用计划'" @click.stop>
+                <input v-model="plan.enabled" type="checkbox" :disabled="!form.enabled || masterWorking" :aria-label="`启用第 ${index + 1} 条计划`" />
                 <span class="slider"></span>
               </label>
               <button class="btn small" type="button" :aria-label="`删除第 ${index + 1} 条计划`" @click="removePlan(index)">删除</button>
@@ -608,7 +639,7 @@ onBeforeUnmount(() => {
           <ListChecks :size="18" />
           检查项
         </h2>
-        <span>{{ enabledCheckCount }} / 14 项启用 · 点击项目编辑参数</span>
+        <span>{{ enabledCheckCount }} / 14 项启用 · 全部通过后关机</span>
       </header>
 
       <div class="check-grid">

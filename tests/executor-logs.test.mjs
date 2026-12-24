@@ -111,11 +111,11 @@ test('v2 schedule days and exception dates drive in_window', async () => {
 
     // 备注中的 "checks" 等自由文本不能干扰全局区与检查项切分。
     await writeFile(join(dir, 'config.json'), JSON.stringify({
-      ...base,
+      ...base, enabled: false,
       schedule: { plans: [{ id: 'a', enabled: true, start: '23:00', end: '08:00', weekdays: [1], note: 'checks "checks":{' }] },
       checks: { cpu: { enabled: false } }
     }));
-    const splitHarness = source + `\ninit_data_paths\nread_config\nprintf 'cpu=%s\\n' "$CFG_CPU_EN"\n`;
+    const splitHarness = source + `\ninit_data_paths\nread_config\n[ "$CFG_ENABLED" = false ] || exit 1\nprintf 'cpu=%s\\n' "$CFG_CPU_EN"\n`;
     const script = join(dir, 'split.sh'); writeFileSync(script, splitHarness);
     const split = spawnSync('bash', [script], { env: { ...process.env, FNOS_SHUTDOWN_DATA_DIR: dir }, encoding: 'utf8' });
     assert.equal(split.status, 0, split.stderr);

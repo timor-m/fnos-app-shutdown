@@ -654,7 +654,6 @@ export function toStoredConfig(config: ShutdownConfig): StoredShutdownConfig {
   return {
     version: 2,
     enabled: config.enabled,
-    schedule: config.schedule,
     schedule_days: buildScheduleDays(config.schedule),
     schedule_skip_dates: [...config.schedule.skip_dates],
     check_interval_sec: config.check_interval_sec,
@@ -663,7 +662,9 @@ export function toStoredConfig(config: ShutdownConfig): StoredShutdownConfig {
     checks: {
       ...config.checks,
       calendar_rules: legacy.calendarRules
-    }
+    },
+    // 旧执行器将 checks 之前的 enabled 都视为总开关，计划原文须放在其后。
+    schedule: config.schedule
   };
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "fnos-app-shutdown",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "fnOS power app: smart shutdown, scheduled reboot and RTC wake",
   "type": "module",
   "workspaces": [

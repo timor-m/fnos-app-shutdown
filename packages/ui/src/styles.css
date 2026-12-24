@@ -5,6 +5,8 @@
 :root {
   color-scheme: light;
   --topbar-height: 62px;
+  /* This layout has no extra top safe-area inset by default. */
+  --safe-top: 0px;
 
   /* 背景层级 */
   --bg-page: #f3f5f9;
@@ -143,6 +145,7 @@ mark {
 /* ---------- 吸顶栏：logo + Tab + 主题切换，滚动时固定 ---------- */
 
 .topbar {
+  padding-top: var(--safe-top);
   position: sticky;
   top: 0;
   z-index: 50;
@@ -1090,6 +1093,10 @@ select.input {
   transform: translateX(20px);
 }
 
+.shutdown-plan .switch input:disabled + .slider {
+  cursor: not-allowed;
+}
+
 .switch input:focus-visible + .slider {
   box-shadow: 0 0 0 3px var(--brand-soft);
 }
@@ -1216,6 +1223,13 @@ select.input {
 .weekday-btn:disabled {
   cursor: not-allowed;
 }
+
+.shutdown-advanced { border-top: 1px solid var(--border); padding-top: 10px; }
+.shutdown-advanced > summary { cursor: pointer; list-style: none; flex-wrap: wrap; }
+.shutdown-advanced > summary::-webkit-details-marker { display: none; }
+.shutdown-advanced:not([open]) > summary { margin-bottom: 0; }
+.shutdown-advanced[open] > summary svg { transform: rotate(180deg); }
+.shutdown-advanced > summary > span { overflow-wrap: anywhere; }
 
 /* ---------- 关机计划 ---------- */
 
@@ -2087,7 +2101,26 @@ select.input {
 
 
 /* 停用智能关机时弱化依赖配置，保留所有交互与错误提示。 */
-.disabled-notice { margin: 0 0 8px; padding: 8px 10px; border-left: 2px solid var(--text-3); background: var(--bg-inset); color: var(--text-2); font-size: 12px; line-height: 1.6; white-space: nowrap; }
+.disabled-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warning);
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.disabled-notice svg { flex: none; margin-top: 2px; color: var(--warning); }
+:root:not([data-theme="dark"]) .disabled-notice {
+  background: #fff9ed;
+  border-color: #f5dfb8;
+  color: #804514;
+}
+:root:not([data-theme="dark"]) .disabled-notice strong { font-weight: 600; }
 .settings-page .dependent-setting,
 .settings-page .check-head { transition: opacity .18s ease, filter .18s ease; }
 .settings-page.is-disabled .dependent-setting,
@@ -2112,3 +2145,7 @@ select.input {
   .check-card .check-params { flex: 1; }
   .check-card .check-head { flex-shrink: 0; }
 }
+
+/* The Android fnOS native titlebar already owns the top inset.
+   Preserve browser/iOS safe areas and bottom gesture padding. */
+:root[data-fnos-native-topbar="true"] { --safe-top: 0px; }

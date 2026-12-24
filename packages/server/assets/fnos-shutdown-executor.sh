@@ -15,7 +15,7 @@
 
 set -u
 
-SCRIPT_VERSION="1.3.3"
+SCRIPT_VERSION="1.3.4"
 
 DATA_DIR="${FNOS_SHUTDOWN_DATA_DIR:-}"
 EXEC_DIR=""
@@ -166,6 +166,7 @@ has_key() { # $1=json文本 $2=键名
 json_raw() { # $1=json文本 $2=键名 -> 首个标量值（字符串去引号）；不存在则空
     printf '%s\n' "$1" \
         | grep -o -m1 "\"$2\"[[:space:]]*:[[:space:]]*\(\"[^\"]*\"\|[-0-9a-zA-Z.+]\+\)" \
+        | sed -n '1p' \
         | sed 's/^"[^"]*"[[:space:]]*:[[:space:]]*//; s/^"//; s/"$//'
 }
 
@@ -373,7 +374,7 @@ read_config() {
             finalize_window; return 0 ;;
     esac
 
-    # checks 段之前为全局区（schema 顺序固定，checks 为最后一个键）。
+    # checks 段之前为全局区（schema 顺序固定，计划原文可在 checks 之后）。
     # 用「顶层 checks 对象以 cpu 开头」定位，避免备注等自由文本中的 "checks" 误分割；
     # 手工配置缺少 cpu 时回退旧的首次出现切分。
     checks_off=$(printf '%s' "$flat" | grep -bo -m1 '"checks"[[:space:]]*:[[:space:]]*{[[:space:]]*"cpu"' | cut -d: -f1)

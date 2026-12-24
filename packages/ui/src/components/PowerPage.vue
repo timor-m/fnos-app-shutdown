@@ -22,7 +22,7 @@ const tabs: { key: PowerSection; label: string; icon: Component }[] = [
         <span>{{ tab.label }}</span>
       </button>
     </nav>
-    <KeepAlive><SettingsPage v-if="props.activeSection === 'shutdown'" /></KeepAlive>
+    <KeepAlive><SettingsPage v-if="props.activeSection === 'shutdown'" :active="props.active && props.activeSection === 'shutdown'" /></KeepAlive>
     <KeepAlive><RestartPage v-if="props.activeSection === 'restart'" :active="props.active && props.activeSection === 'restart'" @open-deploy="emit('open-deploy')" /></KeepAlive>
     <KeepAlive><WakePage v-if="props.activeSection === 'wake'" :active="props.active && props.activeSection === 'wake'" @open-deploy="emit('open-deploy')" /></KeepAlive>
   </div>

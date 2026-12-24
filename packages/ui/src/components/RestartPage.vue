@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import PowerConflicts from "./PowerConflicts.vue";
 import { computed, toRef } from "vue";
 import { ChevronDown, CircleAlert, Clock3, Plus, RefreshCw, RotateCw, Save, Trash2 } from "lucide-vue-next";
 import type { RestartConfig, RestartData } from "../api";
 import { formatWeekdays } from "../utils";
 import { useScheduleEditor } from "../useScheduleEditor";
+import ScheduleWeek from "./ScheduleWeek.vue";
 import ScheduleFields from "./ScheduleFields.vue";
 
 const props = defineProps<{ active: boolean }>();
@@ -57,6 +59,7 @@ function fmt(at: string) { return at.slice(0, 16).replace("T", " "); }
             <label class="wake-master"><span><strong>定时重启</strong><small>{{ draft.enabled ? '已开启 · 到点直接重启设备' : '已关闭 · 可先编辑计划' }}</small></span><input v-model="draft.enabled" class="wake-switch" role="switch" aria-label="启用定时重启" type="checkbox" /></label>
           </div>
           <p class="field-desc wake-config-hint">到点直接重启，不执行智能关机的空闲检查。</p>
+          <PowerConflicts source="restart" :active="active" :draft="draft" :server-time="data.server_time" />
           <div class="wake-toolbar"><span class="wake-list-title">重启时间 <span class="wake-count">{{ draft.plans.length }}</span></span><div class="actions-row"><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = true)">全部启用</button><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = false)">全部停用</button><button class="btn primary small" :disabled="draft.plans.length >= 64" @click="add"><Plus :size="14" /> 新增计划</button></div></div>
           <div v-if="!draft.plans.length" class="wake-empty"><RotateCw :size="30" /><strong>还没有重启计划</strong><span>添加每天、工作日、周末或指定星期的重启时间。</span><button class="btn" @click="add">添加第一个计划</button></div>
           <article v-for="(plan, index) in draft.plans" :key="plan.id" class="wake-plan" :class="{ 'wake-plan-off': !plan.enabled, 'is-expanded': expandedPlan === plan.id }">
@@ -72,7 +75,8 @@ function fmt(at: string) { return at.slice(0, 16).replace("T", " "); }
         <div v-if="dirty || message" class="wake-save" :class="{ 'is-dirty': dirty }"><span role="status">{{ dirty ? '有未保存的修改' : message }}</span><div v-if="dirty" class="actions-row"><button class="btn" :disabled="saving" @click="reset">撤销修改</button><button class="btn primary" :disabled="saving || conflicts.length > 0" @click="save"><Save :size="15" /> {{ saving ? '保存中…' : '保存配置' }}</button></div></div>
       </section>
 
-      <details class="panel wake-future"><summary><Clock3 :size="16" /><strong>未来 7 天</strong><span>{{ data.preview.length }} 次安排</span></summary><p v-if="!data.config.enabled" class="wake-notice wake-preview-note">定时重启已关闭 · 以下为计划预览</p><p v-if="dirty" class="field-desc">当前编辑尚未保存，预览将在保存后更新。</p><div v-if="!data.preview.length" class="wake-empty">未来 7 天没有启用的重启计划。</div><ol v-else class="wake-preview"><li v-for="event in data.preview" :key="event.id + event.timestamp"><time>{{ fmt(event.at) }}</time><span>{{ event.note || '定时重启' }}</span></li></ol></details>
+      <ScheduleWeek action="重启" :config="data.config" :server-time="data.server_time"
+        :next="data.next_restart" :dirty="dirty" />
     </template>
   </div>
 </template>

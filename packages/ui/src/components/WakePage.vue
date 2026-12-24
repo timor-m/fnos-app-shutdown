@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import PowerConflicts from "./PowerConflicts.vue";
 import { computed, toRef } from "vue";
 import { AlarmClock, Check, ChevronDown, CircleAlert, Clock3, Plus, RefreshCw, Save, Trash2 } from "lucide-vue-next";
 import type { WakeConfig, WakeData } from "../api";
 import { formatWeekdays } from "../utils";
 import { useScheduleEditor } from "../useScheduleEditor";
 import SelectField from "./SelectField.vue";
+import ScheduleWeek from "./ScheduleWeek.vue";
 import ScheduleFields from "./ScheduleFields.vue";
 
 const props = defineProps<{ active: boolean }>();
@@ -81,6 +83,7 @@ function fmt(at: string) {
           <p v-if="draft.alarm_policy === 'replace'" class="wake-notice wake-warning">接管模式会覆盖其他应用设置的 RTC 闹钟，请先停用其他定时开机工具，避免反复争用。</p>
           <p class="field-desc wake-config-hint">独立于智能关机开关。闹钟准备失败或距开机不足 2 分钟时，暂停自动关机。</p>
           <details v-if="data.devices.length" class="wake-help wake-device-list"><summary>设备检测详情 · {{ data.devices.length }} 个 RTC</summary><div v-for="d in data.devices" :key="d.id"><strong>{{ d.id }}</strong> · {{ d.available ? '接口可读，时钟偏差 ' + (d.offset! / 3600) + ' 小时' : d.error }}<span v-if="d.alarm"> · 当前闹钟原始值 {{ d.alarm }}</span></div></details>
+          <PowerConflicts source="wake" :active="active" :draft="draft" :server-time="data.server_time" />
           <div class="wake-toolbar"><span class="wake-list-title">开机时间 <span class="wake-count">{{ draft.plans.length }}</span></span><div class="actions-row"><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = true)">全部启用</button><button v-if="draft.plans.length > 1" class="btn small" @click="draft.plans.forEach(p => p.enabled = false)">全部停用</button><button class="btn primary small" :disabled="draft.plans.length >= 64" @click="add"><Plus :size="14" /> 新增计划</button></div></div>
           <div v-if="!draft.plans.length" class="wake-empty"><AlarmClock :size="30" /><strong>还没有开机计划</strong><span>添加每天、工作日、周末或指定星期的开机时间。</span><button class="btn" @click="add">添加第一个计划</button></div>
           <article v-for="(plan, index) in draft.plans" :key="plan.id" class="wake-plan" :class="{ 'wake-plan-off': !plan.enabled, 'is-expanded': expandedPlan === plan.id }">
@@ -96,7 +99,8 @@ function fmt(at: string) {
         <div v-if="dirty || message" class="wake-save" :class="{ 'is-dirty': dirty }"><span role="status">{{ dirty ? '有未保存的修改' : message }}</span><div v-if="dirty" class="actions-row"><button class="btn" :disabled="saving" @click="reset">撤销修改</button><button class="btn primary" :disabled="saving || conflicts.length > 0" @click="save"><Save :size="15" /> {{ saving ? '保存中…' : '保存配置' }}</button></div></div>
       </section>
 
-      <details class="panel wake-future"><summary><Clock3 :size="16" /><strong>未来 7 天</strong><span>{{ data.preview.length }} 次安排</span></summary><p v-if="!data.config.enabled" class="wake-notice wake-preview-note">定时开机已关闭 · 以下为计划预览</p><p v-if="dirty" class="field-desc">当前编辑尚未保存，预览将在保存后更新。</p><div v-if="!data.preview.length" class="wake-empty">未来 7 天没有启用的开机计划。</div><ol v-else class="wake-preview"><li v-for="event in data.preview" :key="event.id + event.timestamp"><time>{{ fmt(event.at) }}</time><span>{{ event.note || '定时开机' }}</span></li></ol></details>
+      <ScheduleWeek action="开机" :config="data.config" :server-time="data.server_time"
+        :next="data.next_wake" :dirty="dirty" />
       <section v-if="data.state?.history?.length" class="panel"><header class="panel-header"><h2 class="panel-title"><Check :size="18" /> 最近同步记录</h2></header><ul class="wake-history"><li v-for="(item, i) in data.state.history" :key="i"><time>{{ fmt(item.at) }}</time><span>{{ item.message }}</span></li></ul></section>
     </template>
   </div>
@@ -174,9 +178,9 @@ input.wake-switch:disabled { cursor: default; opacity: .5; }
 .wake-preview-note { background: var(--bg-inset); color: var(--text-2); }
 .wake-next { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: var(--brand-soft); color: var(--brand-text); padding: 8px; border-radius: 6px; margin-bottom: 8px; }
 .wake-next strong { font-size: 15px; }
-.wake-preview, .wake-history { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; }
-.wake-preview li, .wake-history li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); }
-.wake-preview span, .wake-history span { overflow-wrap: anywhere; }
+.wake-history { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; }
+.wake-history li { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.wake-history span { overflow-wrap: anywhere; }
 .wake-page time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
 .wake-plan { padding: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
 .wake-plan-off { background: transparent; }
@@ -191,10 +195,6 @@ input.wake-switch:disabled { cursor: default; opacity: .5; }
 .wake-plan.is-expanded .wake-plan-summary svg { transform: rotate(180deg); }
 .wake-plan-edit { margin-bottom: 10px; padding: 12px; border-radius: 6px; background: var(--bg-inset); }
 .wake-plan-edit .wake-delete { margin-top: 8px; margin-left: auto; display: flex; }
-.wake-future > summary { display: flex; align-items: center; gap: 7px; min-height: 30px; list-style: none; cursor: pointer; color: var(--text-1); }
-.wake-future > summary::-webkit-details-marker { display: none; }
-.wake-future > summary > span { margin-left: auto; color: var(--text-2); font-size: 12px; }
-.wake-future[open] > summary { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 @media (max-width: 760px) {
   .wake-page > .panel { padding: 10px; }
   .wake-detection-grid { grid-template-columns: 1fr; gap: 0; border-radius: 6px; overflow: hidden; }
@@ -208,7 +208,7 @@ input.wake-switch:disabled { cursor: default; opacity: .5; }
 @media (max-width: 480px) {
   .wake-master small { display: block; margin: 3px 0 0; }
   .wake-days { flex-basis: 100%; }
-  .wake-presets { margin-left: auto; }
+  .wake-presets { margin-left: auto; font-size: 14px; }
   .wake-toolbar .actions-row { gap: 4px; }
 }
 @media (hover: none) {
